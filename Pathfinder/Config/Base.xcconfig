@@ -1,0 +1,4 @@
+// Shared by all configurations. The include is optional, so the project
+// also builds without local secrets.
+MAPBOX_ACCESS_TOKEN =
+#include? "Secrets.xcconfig"
