@@ -15,7 +15,8 @@ struct MainTabBarView: View {
     private let appearanceSettings: AppearanceSettings
     private let premiumStatus: PremiumStatus
     private let onSignedOut: () -> Void
-    private let onLogin: () -> Void
+    /// Gets the tab that sign-in was asked for on.
+    private let onLogin: (MainTab) -> Void
 
     init(
         viewModel: MainTabBarViewModel = MainTabBarViewModel(),
@@ -24,7 +25,7 @@ struct MainTabBarView: View {
         appearanceSettings: AppearanceSettings = AppearanceSettings(),
         premiumStatus: PremiumStatus = PremiumStatus(),
         onSignedOut: @escaping () -> Void = {},
-        onLogin: @escaping () -> Void = {}
+        onLogin: @escaping (MainTab) -> Void = { _ in }
     ) {
         _viewModel = State(initialValue: viewModel)
         self.mainScreenServices = mainScreenServices
@@ -57,9 +58,21 @@ struct MainTabBarView: View {
                 viewModel: MainViewModel(
                     services: mainScreenServices,
                     currentUserID: { [authenticationService] in authenticationService.currentUser?.id },
-                    historyLimit: { [premiumStatus] in premiumStatus.historyLimit(for: $0) }
+                    historyLimit: { [premiumStatus] in premiumStatus.historyLimit(for: $0) },
+                    hasWorldwideTransit: { [authenticationService, premiumStatus] in
+                        // A guest and a user of an unknown plan count as free.
+                        guard let userID = authenticationService.currentUser?.id else { return false }
+                        return premiumStatus.plan(for: userID) == .pro
+                    }
                 ),
-                mapRendering: mainScreenServices.mapRendering
+                mapRendering: mainScreenServices.mapRendering,
+                makeSubscriptionViewModel: { [authenticationService, premiumStatus] in
+                    SubscriptionViewModel(
+                        authenticationService: authenticationService,
+                        premiumStatus: premiumStatus
+                    )
+                },
+                onLogin: { onLogin(.main) }
             )
         case .account:
             AccountView(
@@ -69,7 +82,7 @@ struct MainTabBarView: View {
                     premiumStatus: premiumStatus
                 ),
                 onSignedOut: onSignedOut,
-                onLogin: onLogin
+                onLogin: { onLogin(.account) }
             )
         case .settings:
             SettingsView(viewModel: SettingsViewModel(appearance: appearanceSettings))

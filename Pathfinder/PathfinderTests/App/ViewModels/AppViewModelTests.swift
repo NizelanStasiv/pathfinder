@@ -198,9 +198,63 @@ final class AppViewModelBackNavigationTests: XCTestCase {
         assert(viewModel, shows: .onboarding)
     }
 
+    func testBack_returnsToTheTabThatAskedForSignIn() {
+        for tab in MainTab.allCases {
+            let viewModel = AppViewModel(initialFlow: .mainTabBar)
+
+            viewModel.openAuthentication(from: tab)
+            assert(viewModel, shows: .authentication)
+            viewModel.leaveAuthentication()
+
+            assert(viewModel, shows: .mainTabBar, tab: tab)
+        }
+    }
+
+    func testOpenFromATab_onOnboarding_ignoresTheTab() {
+        let viewModel = AppViewModel()
+
+        viewModel.openAuthentication(from: .settings)
+        viewModel.leaveAuthentication()
+
+        assert(viewModel, shows: .onboarding)
+    }
+
+    func testDoubleOpen_keepsTheFirstTab() {
+        let viewModel = AppViewModel(initialFlow: .mainTabBar)
+
+        viewModel.openAuthentication(from: .main)
+        viewModel.openAuthentication(from: .account)
+        viewModel.leaveAuthentication()
+
+        assert(viewModel, shows: .mainTabBar, tab: .main)
+    }
+
+    func testTab_doesNotCarryOverToALaterVisit() {
+        for leavesWithBack in [true, false] {
+            let viewModel = AppViewModel(initialFlow: .mainTabBar)
+            viewModel.openAuthentication(from: .main)
+            if leavesWithBack {
+                viewModel.leaveAuthentication()
+            } else {
+                // A completed sign-in.
+                viewModel.show(.mainTabBar)
+            }
+
+            viewModel.openAuthentication()
+            viewModel.leaveAuthentication()
+
+            assert(viewModel, shows: .mainTabBar, tab: .account)
+        }
+    }
+
     func testOpenAndLeaveAuthentication_notifyObservers() {
         let viewModel = AppViewModel(initialFlow: .mainTabBar)
-        for action in [viewModel.openAuthentication, viewModel.leaveAuthentication] {
+        // Closures, because `openAuthentication` is overloaded.
+        let actions: [() -> Void] = [
+            { viewModel.openAuthentication() },
+            { viewModel.leaveAuthentication() }
+        ]
+        for action in actions {
             let changed = expectation(description: "currentFlow observation fired")
             withObservationTracking {
                 _ = viewModel.currentFlow

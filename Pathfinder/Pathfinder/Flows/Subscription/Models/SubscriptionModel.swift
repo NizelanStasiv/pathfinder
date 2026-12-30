@@ -19,6 +19,7 @@ nonisolated struct SubscriptionModel: Equatable {
 
     let title: String
     let description: String
+    /// For one month, without the period.
     let price: String
     let benefits: [Benefit]
 
@@ -26,7 +27,6 @@ nonisolated struct SubscriptionModel: Equatable {
         SubscriptionModel(
             title: String(localized: "Pathfinder Pro"),
             description: String(localized: "This is only a test subscription. You will not be charged."),
-            // No billing period: none is defined.
             price: "$9.99",
             benefits: [
                 Benefit(
@@ -42,7 +42,11 @@ nonisolated struct SubscriptionModel: Equatable {
                     id: "transit",
                     systemImage: "tram.fill",
                     title: String(localized: "More cities with public transport"),
-                    detail: String(localized: "See public transport in more cities.")
+                    detail: String(localized: """
+                        Free routes cover \(FreeTransitCity.kyiv.name) and \(FreeTransitCity.newYork.name). \
+                        Pro adds other cities worldwide, such as Lviv, London and Tokyo, \
+                        where public transport data is available.
+                        """)
                 )
             ]
         )

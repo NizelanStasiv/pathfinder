@@ -11,6 +11,7 @@ import UIKit
 struct MainView: View {
     @State private var viewModel: MainViewModel
     @State private var isOfflineMapsPresented = false
+    @State private var isShowingSubscription = false
     @State private var containerHeight: CGFloat = 0
     @State private var topHeight: CGFloat = 0
     @State private var bottomHeight: CGFloat = 0
@@ -18,10 +19,19 @@ struct MainView: View {
     @Environment(\.openURL) private var openURL
 
     private let mapRendering: MapRendering
+    private let makeSubscriptionViewModel: () -> SubscriptionViewModel
+    private let onLogin: () -> Void
 
-    init(viewModel: MainViewModel = MainViewModel(), mapRendering: MapRendering = .placeholder) {
+    init(
+        viewModel: MainViewModel = MainViewModel(),
+        mapRendering: MapRendering = .placeholder,
+        makeSubscriptionViewModel: @escaping () -> SubscriptionViewModel = { SubscriptionViewModel() },
+        onLogin: @escaping () -> Void = {}
+    ) {
         _viewModel = State(initialValue: viewModel)
         self.mapRendering = mapRendering
+        self.makeSubscriptionViewModel = makeSubscriptionViewModel
+        self.onLogin = onLogin
     }
 
     var body: some View {
@@ -36,8 +46,8 @@ struct MainView: View {
             .toolbarVisibility(.hidden, for: .navigationBar)
         }
         .task { await viewModel.observeLocation() }
-        .onChange(of: viewModel.routeState) { _, state in
-            if let announcement = state.announcement {
+        .onChange(of: announcedRoute) { _, route in
+            if let announcement = route.state.announcement {
                 AccessibilityNotification.Announcement(announcement).post()
             }
         }
@@ -46,6 +56,15 @@ struct MainView: View {
                 AccessibilityNotification.Announcement(RoutePanelView.locationUnavailableMessage).post()
             }
         }
+        // A purchase, or a plan that was read late, unlocks a waiting route.
+        .onChange(of: viewModel.isWorldwideTransitUnlocked) {
+            viewModel.transitAccessChanged()
+        }
+        .subscriptionSheet(
+            isPresented: $isShowingSubscription,
+            makeViewModel: makeSubscriptionViewModel,
+            onLogin: onLogin
+        )
         .sheet(isPresented: $isOfflineMapsPresented) {
             OfflineMapsView(viewModel: viewModel.offlineMaps) { region in
                 viewModel.showRegion(region)
@@ -63,6 +82,20 @@ struct MainView: View {
         } message: {
             Text(locationAlertMessage)
         }
+    }
+
+    /// A change of either value is announced once. Another destination can
+    /// leave the state locked, so the locked state carries its destination.
+    private nonisolated struct AnnouncedRoute: Equatable {
+        let state: RouteState
+        let lockedDestination: GeoPoint?
+    }
+
+    private var announcedRoute: AnnouncedRoute {
+        AnnouncedRoute(
+            state: viewModel.routeState,
+            lockedDestination: viewModel.routeState == .transitLocked ? viewModel.destination : nil
+        )
     }
 
     private var isLocationRestricted: Bool {
@@ -162,7 +195,8 @@ struct MainView: View {
                     onClear: { viewModel.clearDestination() },
                     onRetry: { viewModel.retryRoute() },
                     onOpenInAppleMaps: { viewModel.openInAppleMaps() },
-                    onSetDestinationAtCentre: { viewModel.setDestinationAtMapCentre() }
+                    onSetDestinationAtCentre: { viewModel.setDestinationAtMapCentre() },
+                    onShowSubscription: { isShowingSubscription = true }
                 )
             }
         }

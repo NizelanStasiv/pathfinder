@@ -53,7 +53,7 @@ struct AppRootView: View {
                 appearanceSettings: appearanceSettings,
                 premiumStatus: premiumStatus,
                 onSignedOut: { viewModel.show(.onboarding) },
-                onLogin: { viewModel.openAuthentication() }
+                onLogin: { viewModel.openAuthentication(from: $0) }
             )
             // Only here: onboarding and authentication are always light.
             .modifier(PreferredAppearance(settings: appearanceSettings))

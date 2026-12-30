@@ -29,7 +29,7 @@ final class SubscriptionViewModel {
     }
 
     var priceText: String {
-        model.price
+        String(localized: "\(model.price) per month")
     }
 
     var benefits: [SubscriptionModel.Benefit] {

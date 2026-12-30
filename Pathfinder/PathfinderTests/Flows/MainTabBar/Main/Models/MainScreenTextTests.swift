@@ -96,6 +96,15 @@ final class MainScreenTextTests: XCTestCase {
         }
     }
 
+    func testAnnouncement_ofALockedTransitRoute_namesTheFreeCitiesAndThePlan() {
+        let message = RouteState.transitLockedMessage
+
+        XCTAssertEqual(RouteState.transitLocked.announcement, message)
+        for part in ["Kyiv", "New York", "Pathfinder Pro"] {
+            XCTAssertTrue(message.contains(part), message)
+        }
+    }
+
     func testDeletionAndListMessages_differFromDownloadOnesAndAreSilentWhenCancelled() {
         XCTAssertNil(OfflineMapError.cancelled.deletionMessage)
         XCTAssertNil(OfflineMapError.cancelled.listMessage)

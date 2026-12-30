@@ -48,6 +48,8 @@ final class MainViewModel {
     private let currentUserID: () -> String?
     /// How many saved paths the user keeps, `nil` for all. Read at the moment of saving.
     private let historyLimit: (String) -> Int?
+    /// `false` limits public transport to the free cities.
+    private let hasWorldwideTransit: () -> Bool
     /// One per chosen destination, so that a new mode or a retry replaces the entry.
     @ObservationIgnored private var destinationID = UUID()
     /// The last queued save. Each one waits for the one before it.
@@ -56,6 +58,11 @@ final class MainViewModel {
 
     var title: String {
         model.title
+    }
+
+    /// Observable through what the injected closure reads.
+    var isWorldwideTransitUnlocked: Bool {
+        hasWorldwideTransit()
     }
 
     /// What the map draws. Empty without a loaded route.
@@ -83,7 +90,8 @@ final class MainViewModel {
         locationTimeout: Duration = .seconds(15),
         routeHistoryStore: any RouteHistoryStoring = InertRouteHistoryStore(),
         currentUserID: @escaping () -> String? = { nil },
-        historyLimit: @escaping (String) -> Int? = { _ in nil }
+        historyLimit: @escaping (String) -> Int? = { _ in nil },
+        hasWorldwideTransit: @escaping () -> Bool = { true }
     ) {
         self.model = model
         self.routeProvider = routeProvider
@@ -93,13 +101,15 @@ final class MainViewModel {
         self.routeHistoryStore = routeHistoryStore
         self.currentUserID = currentUserID
         self.historyLimit = historyLimit
+        self.hasWorldwideTransit = hasWorldwideTransit
         offlineMaps = OfflineMapsViewModel(provider: offlineMapProvider, keepAlive: downloadKeepAlive)
     }
 
     convenience init(
         services: MainScreenServices,
         currentUserID: @escaping () -> String? = { nil },
-        historyLimit: @escaping (String) -> Int? = { _ in nil }
+        historyLimit: @escaping (String) -> Int? = { _ in nil },
+        hasWorldwideTransit: @escaping () -> Bool = { true }
     ) {
         self.init(
             routeProvider: services.routeProvider,
@@ -109,7 +119,8 @@ final class MainViewModel {
             downloadKeepAlive: services.downloadKeepAlive,
             routeHistoryStore: services.routeHistoryStore,
             currentUserID: currentUserID,
-            historyLimit: historyLimit
+            historyLimit: historyLimit,
+            hasWorldwideTransit: hasWorldwideTransit
         )
     }
 
@@ -156,10 +167,20 @@ final class MainViewModel {
                 moveCamera(to: .center(point, zoom: snapshot.isAccuracyReduced ? 11 : 15))
             }
         }
-        // Later fixes never request the route again.
-        if routeState == .waitingForLocation {
+        // Later fixes never request the route again, except that one may move a
+        // locked trip into a free city. An approximate fix counts too: it may be
+        // the only kind the user allows.
+        if routeState == .waitingForLocation || isLockedTripFree(from: snapshot) {
             requestRoute()
         }
+    }
+
+    private func isLockedTripFree(from snapshot: LocationSnapshot) -> Bool {
+        guard routeState == .transitLocked,
+              let origin = snapshot.location,
+              let destination
+        else { return false }
+        return FreeTransitCity.isFreeTrip(from: origin, to: destination)
     }
 
     /// Alerts when the map opens without access. A refusal that comes later is
@@ -209,6 +230,13 @@ final class MainViewModel {
         requestRoute()
     }
 
+    /// Call when `isWorldwideTransitUnlocked` changes. Only a locked route is
+    /// requested; a route that is already there stays.
+    func transitAccessChanged() {
+        guard routeState == .transitLocked, hasWorldwideTransit() else { return }
+        requestRoute()
+    }
+
     func openInAppleMaps() {
         guard let destination else { return }
         transitDirectionsOpener.openTransitDirections(to: destination)
@@ -255,6 +283,13 @@ final class MainViewModel {
         }
         guard let origin = location.location else {
             routeState = .waitingForLocation
+            return
+        }
+
+        if travelMode == .transit,
+           !hasWorldwideTransit(),
+           !FreeTransitCity.isFreeTrip(from: origin, to: destination) {
+            routeState = .transitLocked
             return
         }
 

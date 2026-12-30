@@ -20,6 +20,7 @@ struct RoutePanelView: View {
     let onRetry: () -> Void
     let onOpenInAppleMaps: () -> Void
     let onSetDestinationAtCentre: () -> Void
+    var onShowSubscription: () -> Void = {}
 
     static var locationUnavailableMessage: String {
         String(localized: "Your location is not available right now.")
@@ -79,6 +80,8 @@ struct RoutePanelView: View {
             }
         case .loading:
             progress(String(localized: "Building route"))
+        case .transitLocked:
+            transitLocked
         case .loaded(let route):
             summary(of: route)
         case .failed(let error):
@@ -117,6 +120,17 @@ struct RoutePanelView: View {
                     appleMapsButton
                 }
             }
+        }
+    }
+
+    private var transitLocked: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(RouteState.transitLockedMessage, systemImage: "lock")
+                .font(.subheadline)
+            Button(String(localized: "See Pathfinder Pro"), action: onShowSubscription)
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("seePathfinderProButton")
+            appleMapsButton
         }
     }
 

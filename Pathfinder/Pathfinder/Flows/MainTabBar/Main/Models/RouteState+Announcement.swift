@@ -8,7 +8,15 @@
 import Foundation
 
 nonisolated extension RouteState {
-    /// What VoiceOver says when a route arrives or fails, otherwise `nil`.
+    /// Shown and announced for `transitLocked`.
+    static var transitLockedMessage: String {
+        String(localized: """
+            Free public transport routes cover \(FreeTransitCity.kyiv.name) and \(FreeTransitCity.newYork.name). \
+            Pathfinder Pro adds other cities worldwide, where public transport data is available.
+            """)
+    }
+
+    /// What VoiceOver says when a route arrives, fails or is locked, otherwise `nil`.
     var announcement: String? {
         announcement(now: .now)
     }
@@ -38,6 +46,8 @@ nonisolated extension RouteState {
             return String(localized: "\(summary). Departs \(departure), arrives \(arrival).")
         case .failed(let error):
             return error.message
+        case .transitLocked:
+            return Self.transitLockedMessage
         case .idle, .waitingForLocation, .loading:
             return nil
         }

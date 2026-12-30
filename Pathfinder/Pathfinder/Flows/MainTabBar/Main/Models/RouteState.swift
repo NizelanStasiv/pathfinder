@@ -10,6 +10,8 @@ nonisolated enum RouteState: Equatable, Sendable {
     /// A destination is set, but there is no origin yet.
     case waitingForLocation
     case loading
+    /// Public transport for this trip needs a subscription. Nothing was requested.
+    case transitLocked
     case loaded(TravelRoute)
     case failed(RouteError)
 }

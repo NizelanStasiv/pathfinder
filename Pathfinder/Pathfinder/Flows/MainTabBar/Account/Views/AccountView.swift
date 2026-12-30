@@ -11,8 +11,6 @@ struct AccountView: View {
     @State private var viewModel: AccountViewModel
     @State private var isConfirmingDeletion = false
     @State private var isShowingSubscription = false
-    /// Sign-in starts once the subscription sheet is gone.
-    @State private var isLoginPending = false
 
     private let onSignedOut: () -> Void
     private let onLogin: () -> Void
@@ -68,12 +66,11 @@ struct AccountView: View {
         } message: { failure in
             Text(failure.message)
         }
-        .sheet(isPresented: $isShowingSubscription, onDismiss: startPendingLogin) {
-            SubscriptionView(
-                viewModel: viewModel.makeSubscriptionViewModel(),
-                onLoginRequested: { isLoginPending = true }
-            )
-        }
+        .subscriptionSheet(
+            isPresented: $isShowingSubscription,
+            makeViewModel: { viewModel.makeSubscriptionViewModel() },
+            onLogin: onLogin
+        )
         .onAppear {
             viewModel.refresh()
         }
@@ -166,12 +163,6 @@ struct AccountView: View {
                     .accessibilityHidden(true)
             }
         }
-    }
-
-    private func startPendingLogin() {
-        guard isLoginPending else { return }
-        isLoginPending = false
-        onLogin()
     }
 
     private func signOut() {

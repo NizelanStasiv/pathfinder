@@ -14,6 +14,8 @@ final class AppViewModel {
     private(set) var initialTab: MainTab = .main
     /// Where Back on the authentication screen returns to.
     private var authenticationOrigin: AppFlow = .onboarding
+    /// The tab to return to, when authentication was opened from the tab bar.
+    private var authenticationOriginTab: MainTab = .account
 
     init(initialFlow: AppFlow = .onboarding) {
         currentFlow = initialFlow
@@ -30,22 +32,30 @@ final class AppViewModel {
         currentFlow = flow
         initialTab = .main
         authenticationOrigin = .onboarding
+        authenticationOriginTab = .account
     }
 
     func openAuthentication() {
+        openAuthentication(from: .account)
+    }
+
+    /// `tab` matters only when the tab bar is shown.
+    func openAuthentication(from tab: MainTab) {
         guard currentFlow != .authentication else { return }
         let origin = currentFlow
         show(.authentication)
         authenticationOrigin = origin
+        authenticationOriginTab = tab
     }
 
-    /// The tab bar is only left for authentication from the Account tab.
+    /// The tab bar is left for authentication from the Account or the Main tab.
     func leaveAuthentication() {
         guard currentFlow == .authentication else { return }
         let origin = authenticationOrigin
+        let tab = authenticationOriginTab
         show(origin)
         if origin == .mainTabBar {
-            initialTab = .account
+            initialTab = tab
         }
     }
 }

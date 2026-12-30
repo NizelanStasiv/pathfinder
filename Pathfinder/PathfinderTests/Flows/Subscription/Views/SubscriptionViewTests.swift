@@ -26,7 +26,7 @@ final class SubscriptionViewTests: XCTestCase {
             )
             attach(hosted, "subscription-\(scheme)")
             hosted.scrollToBottom()
-            await assertShows(["$9.99", "Subscribe", "Restore purchase", "Privacy", "Terms"], in: hosted)
+            await assertShows(["$9.99 per month", "Subscribe", "Restore purchase", "Privacy", "Terms"], in: hosted)
             hosted.tearDown()
         }
     }
@@ -65,7 +65,7 @@ final class SubscriptionViewTests: XCTestCase {
             case .restore: viewModel.requestRestore()
             }
 
-            await assertShows(["not a real purchase", "No money will be charged", "Continue", "Cancel"], in: hosted)
+            await assertShows(["not a real purchase", "No money will be charged, now or monthly", "Continue", "Cancel"], in: hosted)
             attach(hosted, "subscription-confirmation-\(action)")
             hosted.tearDown()
         }
@@ -78,7 +78,7 @@ final class SubscriptionViewTests: XCTestCase {
 
         viewModel.requestPurchase()
 
-        await assertShows(["not a real purchase", "Sign in to continue", "Log in or sign up"], in: hosted)
+        await assertShows(["not a real purchase", "now or monthly", "Sign in to continue", "Log in or sign up"], in: hosted)
         // The message ends with "to continue", which is not the button.
         let rest = text(of: hosted).replacingOccurrences(of: "to continue", with: "", options: .caseInsensitive)
         XCTAssertFalse(rest.contains("Continue"), hosted.recognizedText())

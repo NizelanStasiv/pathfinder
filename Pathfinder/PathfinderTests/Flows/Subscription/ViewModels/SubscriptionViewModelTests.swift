@@ -35,7 +35,7 @@ final class SubscriptionViewModelTests: XCTestCase {
         let viewModel = makeViewModel()
 
         XCTAssertEqual(viewModel.title, "Pathfinder Pro")
-        XCTAssertEqual(viewModel.priceText, "$9.99")
+        XCTAssertEqual(viewModel.priceText, "$9.99 per month")
         XCTAssertTrue(viewModel.description.contains("test subscription"), viewModel.description)
         XCTAssertTrue(viewModel.description.contains("will not be charged"), viewModel.description)
     }
@@ -47,6 +47,9 @@ final class SubscriptionViewModelTests: XCTestCase {
         let history = try XCTUnwrap(benefits.first)
         XCTAssertEqual(history.detail, "Saved paths in history go from 10 to 100.")
         XCTAssertTrue(benefits[1].title.contains("public transport"), benefits[1].title)
+        for city in ["Kyiv", "New York", "Lviv", "London", "Tokyo"] {
+            XCTAssertTrue(benefits[1].detail.contains(city), benefits[1].detail)
+        }
     }
 
     func testInitialState() {

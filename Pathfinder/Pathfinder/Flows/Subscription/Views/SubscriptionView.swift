@@ -127,6 +127,8 @@ struct SubscriptionView: View {
         VStack(spacing: 12) {
             Text(viewModel.priceText)
                 .font(.title.bold())
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("subscriptionPrice")
             if viewModel.isSubscribed {
                 activeState
@@ -263,8 +265,8 @@ struct SubscriptionView: View {
         switch prompt {
         case .confirmation:
             viewModel.isGuest
-                ? String(localized: "This is not a real purchase. No money will be charged. Sign in to continue.")
-                : String(localized: "This is not a real purchase. No money will be charged.")
+                ? String(localized: "This is not a real purchase. No money will be charged, now or monthly. Sign in to continue.")
+                : String(localized: "This is not a real purchase. No money will be charged, now or monthly.")
         case .notice(let notice):
             notice.message
         }
