@@ -38,9 +38,49 @@ final class UserDocumentTests: XCTestCase {
 
     func testFieldSet_equalsFirestoreRulesAllowList() throws {
         let allowed = try rulesList(after: #"hasOnly\(\s*\["#)
-        let written = UserDocument.signInFields(for: .stub(), provider: .google).keys
+        let signIn = UserDocument.signInFields(for: .stub(), provider: .google).keys
+        let premium = UserDocument.premiumFields(for: .pro).keys
 
-        XCTAssertEqual(Set(written), allowed)
+        XCTAssertEqual(Set(signIn).union(premium), allowed)
+    }
+
+    func testPremiumFields_holdThePlanAsTextAndTheRequiredDate() {
+        let fields = UserDocument.premiumFields(for: .pro)
+
+        XCTAssertEqual(Set(fields.keys), ["premium", "lastActiveAt"])
+        XCTAssertEqual(fields["premium"] as? String, "pro")
+        XCTAssertTrue(fields["lastActiveAt"] is FieldValue)
+    }
+
+    func testSignInAndActivityFields_neverOverwriteThePlan() {
+        XCTAssertNil(UserDocument.signInFields(for: .stub(), provider: .apple)[UserDocument.premiumField])
+        XCTAssertNil(UserDocument.activityFields(for: .stub(), provider: .apple)[UserDocument.premiumField])
+    }
+
+    func testPremiumPlan_withoutTheField_isNil() throws {
+        XCTAssertNil(try UserDocument.premiumPlan(from: nil))
+        XCTAssertNil(try UserDocument.premiumPlan(from: [:]))
+        XCTAssertNil(try UserDocument.premiumPlan(from: ["email": "ada@example.com"]))
+    }
+
+    func testPremiumPlan_knownValue_isRead() throws {
+        XCTAssertEqual(try UserDocument.premiumPlan(from: ["premium": "pro"]), .pro)
+    }
+
+    func testPremiumPlan_anyOtherValue_throws() {
+        let values: [Any] = ["gold", "PRO", "", "none", 1, true, NSNull()]
+        for value in values {
+            XCTAssertThrowsError(try UserDocument.premiumPlan(from: ["premium": value]), "\(value)") {
+                XCTAssertEqual($0 as? PremiumError, .unrecognizedPlan)
+            }
+        }
+    }
+
+    func testPlanValues_matchFirestoreRules() throws {
+        // `PremiumPlan` is not `CaseIterable`: add a new plan here too.
+        let plans: [PremiumPlan] = [.pro]
+
+        XCTAssertEqual(Set(plans.map(\.rawValue)), try rulesList(after: #"data\.premium in \["#))
     }
 
     func testProviderValuesAndRequiredFields_matchFirestoreRules() throws {

@@ -10,6 +10,9 @@ import SwiftUI
 struct AccountView: View {
     @State private var viewModel: AccountViewModel
     @State private var isConfirmingDeletion = false
+    @State private var isShowingSubscription = false
+    /// Sign-in starts once the subscription sheet is gone.
+    @State private var isLoginPending = false
 
     private let onSignedOut: () -> Void
     private let onLogin: () -> Void
@@ -65,6 +68,12 @@ struct AccountView: View {
         } message: { failure in
             Text(failure.message)
         }
+        .sheet(isPresented: $isShowingSubscription, onDismiss: startPendingLogin) {
+            SubscriptionView(
+                viewModel: viewModel.makeSubscriptionViewModel(),
+                onLoginRequested: { isLoginPending = true }
+            )
+        }
         .onAppear {
             viewModel.refresh()
         }
@@ -92,6 +101,7 @@ struct AccountView: View {
             Button(String(localized: "Log in or sign up"), action: onLogin)
                 .buttonStyle(OnboardingButtonStyle(prominence: .primary))
                 .accessibilityIdentifier("accountLoginButton")
+            premiumCard
             historyCard
         }
     }
@@ -103,6 +113,8 @@ struct AccountView: View {
                 email: viewModel.email,
                 initials: viewModel.initials
             )
+            premiumCard
+                .disabled(viewModel.isDeletingAccount)
             historyCard
                 .disabled(viewModel.isDeletingAccount)
             VStack(spacing: 12) {
@@ -112,6 +124,12 @@ struct AccountView: View {
                 deleteButton
             }
             .disabled(viewModel.isDeletingAccount)
+        }
+    }
+
+    private var premiumCard: some View {
+        AccountPremiumCard(isSubscribed: viewModel.isSubscribed) {
+            isShowingSubscription = true
         }
     }
 
@@ -148,6 +166,12 @@ struct AccountView: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+
+    private func startPendingLogin() {
+        guard isLoginPending else { return }
+        isLoginPending = false
+        onLogin()
     }
 
     private func signOut() {

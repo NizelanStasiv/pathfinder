@@ -455,3 +455,91 @@ final class AccountViewModelHistoryTests: XCTestCase {
         XCTAssertEqual(store.deletedUserIDs, [])
     }
 }
+
+@MainActor
+final class AccountViewModelPremiumTests: XCTestCase {
+
+    private var service: FakeAuthenticationService!
+    private var store: FakePremiumStore!
+    private var premium: PremiumStatus!
+
+    override func setUp() async throws {
+        service = FakeAuthenticationService(currentUser: .stub())
+        store = FakePremiumStore()
+        premium = PremiumStatus(store: store)
+    }
+
+    private func makeViewModel(history: FakeRouteHistoryStore = FakeRouteHistoryStore()) -> AccountViewModel {
+        AccountViewModel(authenticationService: service, routeHistoryStore: history, premiumStatus: premium)
+    }
+
+    func testGuest_isNotSubscribed() async throws {
+        try await premium.activate(.pro, for: "user-1")
+        service.currentUser = nil
+
+        XCTAssertFalse(makeViewModel().isSubscribed)
+    }
+
+    func testIsSubscribed_followsThePlanOfTheCurrentUser() async throws {
+        let viewModel = makeViewModel()
+        XCTAssertFalse(viewModel.isSubscribed)
+
+        try await premium.activate(.pro, for: "user-1")
+        XCTAssertTrue(viewModel.isSubscribed)
+
+        service.currentUser = .stub(id: "user-2")
+        viewModel.refresh()
+        XCTAssertFalse(viewModel.isSubscribed)
+    }
+
+    func testSubscriptionViewModel_sharesTheUserAndStatus() async {
+        let viewModel = makeViewModel()
+
+        await viewModel.makeSubscriptionViewModel().confirm(.purchase)
+
+        XCTAssertEqual(store.writes, [.init(plan: .pro, userID: "user-1")])
+        XCTAssertTrue(viewModel.isSubscribed)
+    }
+
+    func testAccountDeletion_forgetsThePlan_alsoWhenHistoryRemovalFails() async throws {
+        for historyError in [nil, CocoaError(.fileWriteNoPermission)] {
+            service.currentUser = .stub()
+            try await premium.activate(.pro, for: "user-1")
+            try await premium.activate(.pro, for: "user-2")
+            let history = FakeRouteHistoryStore()
+            history.deletionError = historyError
+            let viewModel = makeViewModel(history: history)
+
+            let deleted = await viewModel.deleteAccount()
+
+            XCTAssertTrue(deleted)
+            XCTAssertNil(premium.plan(for: "user-1"))
+            XCTAssertNil(premium.historyLimit(for: "user-1"))
+            XCTAssertEqual(premium.plan(for: "user-2"), .pro)
+            XCTAssertFalse(viewModel.isSubscribed)
+        }
+    }
+
+    func testFailedAccountDeletion_keepsThePlan() async throws {
+        try await premium.activate(.pro, for: "user-1")
+        for error in [AuthenticationError.network, .cancelled] {
+            service.deleteError = error
+            let viewModel = makeViewModel()
+
+            let deleted = await viewModel.deleteAccount()
+
+            XCTAssertFalse(deleted)
+            XCTAssertTrue(viewModel.isSubscribed, "\(error)")
+        }
+    }
+
+    func testSignOut_keepsThePlanForTheNextSignIn() async throws {
+        try await premium.activate(.pro, for: "user-1")
+        let viewModel = makeViewModel()
+
+        XCTAssertTrue(viewModel.signOut())
+
+        XCTAssertFalse(viewModel.isSubscribed)
+        XCTAssertEqual(premium.plan(for: "user-1"), .pro)
+    }
+}

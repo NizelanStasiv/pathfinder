@@ -13,7 +13,13 @@ struct InertRouteHistoryStore: RouteHistoryStoring {
 
     func setSavingEnabled(_ isEnabled: Bool, for userID: String) {}
 
-    func save(_ route: TravelRoute, id: UUID, destination: GeoPoint, for userID: String) async throws {}
+    func save(
+        _ route: TravelRoute,
+        id: UUID,
+        destination: GeoPoint,
+        for userID: String,
+        limit: Int?
+    ) async throws {}
 
     func usage(for userID: String) async throws -> RouteHistoryUsage { RouteHistoryUsage() }
 

@@ -17,7 +17,8 @@ struct PathfinderApp: App {
             AppRootView(
                 authenticationService: dependencies.authenticationService,
                 mainScreenServices: dependencies.mainScreenServices,
-                appearanceSettings: dependencies.appearanceSettings
+                appearanceSettings: dependencies.appearanceSettings,
+                premiumStatus: dependencies.premiumStatus
             )
                 .onOpenURL { url in
                     _ = dependencies.authenticationService.handle(url)

@@ -6,14 +6,17 @@ service cloud.firestore {
     // Fields written by the app, see UserDocument.swift.
     function isValidUser(data) {
       return data.keys().hasOnly(
-          ['displayName', 'email', 'photoURL', 'provider', 'createdAt', 'lastActiveAt'])
+          ['displayName', 'email', 'photoURL', 'provider', 'createdAt', 'lastActiveAt',
+           'premium'])
         && data.keys().hasAll(['lastActiveAt'])
         && data.lastActiveAt == request.time
         && (!('displayName' in data) || isShortString(data.displayName))
         && (!('email' in data) || isShortString(data.email))
         && (!('photoURL' in data) || isShortString(data.photoURL))
         && (!('provider' in data) || data.provider in ['google', 'apple'])
-        && (!('createdAt' in data) || data.createdAt is timestamp);
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        // Test subscription: nothing is charged, so the owner may set it.
+        && (!('premium' in data) || data.premium in ['pro']);
     }
 
     function isShortString(value) {

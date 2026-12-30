@@ -32,8 +32,14 @@ struct FileRouteHistoryStore: RouteHistoryStoring {
         defaults.set(isEnabled, forKey: RouteHistoryFiles.preferenceKey(for: userID))
     }
 
-    func save(_ route: TravelRoute, id: UUID, destination: GeoPoint, for userID: String) async throws {
-        try await files.save(route, id: id, destination: destination, for: userID)
+    func save(
+        _ route: TravelRoute,
+        id: UUID,
+        destination: GeoPoint,
+        for userID: String,
+        limit: Int?
+    ) async throws {
+        try await files.save(route, id: id, destination: destination, for: userID, limit: limit)
     }
 
     func usage(for userID: String) async throws -> RouteHistoryUsage {
@@ -65,7 +71,13 @@ private actor RouteHistoryFiles {
         SHA256.hash(data: Data(userID.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    func save(_ route: TravelRoute, id: UUID, destination: GeoPoint, for userID: String) throws {
+    func save(
+        _ route: TravelRoute,
+        id: UUID,
+        destination: GeoPoint,
+        for userID: String,
+        limit: Int?
+    ) throws {
         // Checked here so that a save queued before `deleteAll` cannot recreate data.
         guard defaults.bool(forKey: Self.preferenceKey(for: userID)) else { return }
         try logged("Save") {
@@ -81,6 +93,28 @@ private actor RouteHistoryFiles {
                 to: folder.appending(path: "\(id.uuidString).json"),
                 options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
             )
+        }
+        if let limit {
+            // The route is saved by now, so a failure is only logged.
+            try? logged("Trimming") {
+                try trim(folder(for: userID), to: limit, keeping: "\(id.uuidString).json")
+            }
+        }
+    }
+
+    /// Age is the file's modification date, which spares decoding every record.
+    private func trim(_ folder: URL, to limit: Int, keeping savedName: String) throws {
+        let others = try FileManager.default
+            .contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])
+            .filter { $0.pathExtension == "json" && $0.lastPathComponent != savedName }
+            .map { file in
+                let values = try file.resourceValues(forKeys: [.contentModificationDateKey])
+                return (url: file, date: values.contentModificationDate ?? .distantPast)
+            }
+            .sorted { $0.date > $1.date }
+        // The saved record takes one of the places.
+        for record in others.dropFirst(max(limit - 1, 0)) {
+            try FileManager.default.removeItem(at: record.url)
         }
     }
 

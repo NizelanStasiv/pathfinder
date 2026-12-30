@@ -120,6 +120,66 @@ final class AccountViewTests: XCTestCase {
         attach(hosted, "account-history-on")
     }
 
+    // MARK: - Premium card
+
+    func testPremiumCard_isShownToAGuestAndToASignedInUser() async throws {
+        for service in [FakeAuthenticationService(), FakeAuthenticationService(currentUser: user)] {
+            let hosted = try host(service)
+
+            let shown = await hosted.waitUntil {
+                let text = self.joinedText(hosted)
+                return text.contains("Pathfinder Pro") && text.contains("test subscription gives you")
+            }
+
+            XCTAssertTrue(shown, hosted.recognizedText())
+            XCTAssertFalse(joinedText(hosted).contains("Your plan is active"))
+            attach(hosted, "account-premium-card")
+            hosted.tearDown()
+        }
+    }
+
+    func testPremiumCard_followsAnActivationWhileHosted() async throws {
+        let premium = PremiumStatus(store: FakePremiumStore())
+        let viewModel = AccountViewModel(
+            authenticationService: FakeAuthenticationService(currentUser: user),
+            premiumStatus: premium
+        )
+        let hosted = try HostedView(AccountView(viewModel: viewModel))
+        self.hosted = hosted
+        let inactive = await hosted.waitUntil { self.joinedText(hosted).contains("test subscription gives you") }
+        XCTAssertTrue(inactive, hosted.recognizedText())
+
+        try await premium.activate(.pro, for: user.id)
+
+        let active = await hosted.waitUntil { self.joinedText(hosted).contains("Your plan is active") }
+        XCTAssertTrue(active, hosted.recognizedText())
+        attach(hosted, "account-premium-active")
+    }
+
+    func testRootView_passesThePremiumStatusToTheAccountTab() async throws {
+        let store = FakePremiumStore()
+        let premium = PremiumStatus(store: store)
+        // Cached up front, so that only the passing of the status is tested here.
+        try await premium.activate(.pro, for: user.id)
+        let hosted = try HostedView(AppRootView(
+            authenticationService: FakeAuthenticationService(currentUser: user),
+            premiumStatus: premium
+        ))
+        self.hosted = hosted
+        let loaded = await hosted.waitUntil { hosted.tabBarController?.tabs.count == 3 }
+        XCTAssertTrue(loaded)
+
+        let tabBar = try XCTUnwrap(hosted.tabBarController)
+        tabBar.selectedTab = tabBar.tabs[1]
+
+        let active = await hosted.waitUntil { self.joinedText(hosted).contains("Your plan is active") }
+        XCTAssertTrue(active, hosted.recognizedText())
+    }
+
+    private func joinedText(_ hosted: HostedView) -> String {
+        hosted.recognizedText().replacingOccurrences(of: "\n", with: " ")
+    }
+
     private func showsSpinner(_ hosted: HostedView) -> Bool {
         hosted.viewClassNames.contains { $0.contains("ActivityIndicator") }
     }

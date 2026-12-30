@@ -78,6 +78,36 @@ final class MainTabBarViewTests: XCTestCase {
         XCTAssertTrue(chosen)
     }
 
+    func testAppearance_readsThePlanOfTheSignedInUser() async throws {
+        let store = FakePremiumStore()
+        store.plans["user-1"] = .pro
+        let premium = PremiumStatus(store: store)
+        let hosted = try HostedView(MainTabBarView(
+            authenticationService: FakeAuthenticationService(currentUser: .stub()),
+            premiumStatus: premium
+        ))
+        self.hosted = hosted
+
+        let refreshed = await hosted.waitUntil { premium.plan(for: "user-1") == .pro }
+
+        XCTAssertTrue(refreshed, "Reads: \(store.reads)")
+    }
+
+    func testAppearance_ofAGuest_readsNoPlan() async throws {
+        let store = FakePremiumStore()
+        let hosted = try HostedView(MainTabBarView(
+            authenticationService: FakeAuthenticationService(),
+            premiumStatus: PremiumStatus(store: store)
+        ))
+        self.hosted = hosted
+
+        let loaded = await hosted.waitUntil { hosted.tabBarController != nil }
+        XCTAssertTrue(loaded)
+        try await Task.sleep(for: .milliseconds(200))
+
+        XCTAssertEqual(store.reads, [])
+    }
+
     private func host(_ viewModel: MainTabBarViewModel) throws -> HostedView {
         let hosted = try HostedView(MainTabBarView(viewModel: viewModel))
         self.hosted = hosted

@@ -37,9 +37,35 @@ final class FileRouteHistoryStoreTests: XCTestCase {
     }
 
     private func save(
-        _ route: TravelRoute? = nil, id: UUID = UUID(), for user: String = "user-1"
+        _ route: TravelRoute? = nil, id: UUID = UUID(), for user: String = "user-1", limit: Int? = nil
     ) async throws {
-        try await store.save(route ?? self.route(), id: id, destination: .work, for: user)
+        try await store.save(route ?? self.route(), id: id, destination: .work, for: user, limit: limit)
+    }
+
+    /// Saves one record per age, in the given order. A larger age is older.
+    private func saveRecords(aged ages: [Int], for user: String = "user-1") async throws -> [UUID] {
+        var ids: [UUID] = []
+        for age in ages {
+            let id = UUID()
+            try await save(id: id, for: user)
+            try setModificationDate(Date(timeIntervalSinceNow: -Double(age) * 3_600), of: id)
+            ids.append(id)
+        }
+        return ids
+    }
+
+    /// Trimming goes by this date, so the tests set it instead of waiting.
+    private func setModificationDate(_ date: Date, of id: UUID) throws {
+        let file = try XCTUnwrap(files().first { $0.lastPathComponent == "\(id.uuidString).json" })
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+    }
+
+    private func storedNames() -> Set<String> {
+        Set(files().map(\.lastPathComponent))
+    }
+
+    private func names(_ ids: [UUID]) -> Set<String> {
+        Set(ids.map { "\($0.uuidString).json" })
     }
 
     private func files() -> [URL] {
@@ -193,6 +219,129 @@ final class FileRouteHistoryStoreTests: XCTestCase {
         XCTAssertFalse(store.isSavingEnabled(for: "user-1"))
     }
 
+    // MARK: - Limit
+
+    func testSave_overTheLimit_removesTheOldestByModificationDate() async throws {
+        store.setSavingEnabled(true, for: "user-1")
+        // Created out of age order, so that creation order cannot pass for age.
+        let ids = try await saveRecords(aged: [2, 3, 1])
+        let new = UUID()
+
+        try await save(id: new, limit: 3)
+
+        XCTAssertEqual(storedNames(), names([ids[0], ids[2], new]))
+        let usage = try await store.usage(for: "user-1")
+        XCTAssertEqual(usage.count, 3)
+    }
+
+    func testSave_farOverTheLimit_keepsTheNewestOnes() async throws {
+        store.setSavingEnabled(true, for: "user-1")
+        let ids = try await saveRecords(aged: [5, 1, 4, 2, 3])
+        let new = UUID()
+
+        try await save(id: new, limit: 3)
+
+        XCTAssertEqual(storedNames(), names([ids[1], ids[3], new]))
+    }
+
+    func testSave_atTheFreeLimit_removesNothingUntilOneMore() async throws {
+        store.setSavingEnabled(true, for: "user-1")
+        let limit = PremiumStatus.freeHistoryLimit
+        let ids = try await saveRecords(aged: Array((1..<limit).reversed()))
+        let tenth = UUID()
+
+        try await save(id: tenth, limit: limit)
+        XCTAssertEqual(storedNames(), names(ids + [tenth]))
+
+        let eleventh = UUID()
+        try await save(id: eleventh, limit: limit)
+
+        XCTAssertEqual(storedNames(), names(Array(ids.dropFirst()) + [tenth, eleventh]))
+    }
+
+    func testSave_sameIDAtTheLimit_evictsNone() async throws {
+        store.setSavingEnabled(true, for: "user-1")
+        let ids = try await saveRecords(aged: [3, 2, 1])
+
+        // The oldest record is saved again.
+        try await save(id: ids[0], limit: 3)
+
+        XCTAssertEqual(storedNames(), names(ids))
+    }
+
+    func testSave_neverRemovesTheSavedRecord_evenWhenOthersLookNewer() async throws {
+        store.setSavingEnabled(true, for: "user-1")
+        // Negative ages are dates in the future, as after a clock change.
+        let ids = try await saveRecords(aged: [-2, -1])
+        let new = UUID()
+
+        try await save(id: new, limit: 2)
+
+        XCTAssertEqual(storedNames(), names([ids[0], new]))
+    }
+
+    func testSave_withoutLimit_trimsNothing() async throws {
+        store.setSavingEnabled(true, for: "user-1")
+        let ids = try await saveRecords(aged: Array(1...12))
+        let new = UUID()
+
+        try await save(id: new, limit: nil)
+
+        XCTAssertEqual(storedNames(), names(ids + [new]))
+    }
+
+    func testSave_limitOneOrLess_keepsOnlyTheSavedRecord() async throws {
+        store.setSavingEnabled(true, for: "user-1")
+        for limit in [1, 0] {
+            _ = try await saveRecords(aged: [2, 1])
+            let new = UUID()
+
+            try await save(id: new, limit: limit)
+
+            XCTAssertEqual(storedNames(), names([new]), "limit \(limit)")
+        }
+    }
+
+    func testSave_whileSavingIsOff_trimsNothing() async throws {
+        store.setSavingEnabled(true, for: "user-1")
+        let ids = try await saveRecords(aged: [3, 2, 1])
+        store.setSavingEnabled(false, for: "user-1")
+
+        try await save(limit: 1)
+
+        XCTAssertEqual(storedNames(), names(ids))
+    }
+
+    func testTrimming_leavesOtherFilesAndDoesNotCountThem() async throws {
+        store.setSavingEnabled(true, for: "user-1")
+        let ids = try await saveRecords(aged: [1])
+        let folder = try XCTUnwrap(files().first).deletingLastPathComponent()
+        for name in ["notes.txt", "leftover"] {
+            let file = folder.appending(path: name)
+            try Data("x".utf8).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date.distantPast], ofItemAtPath: file.path)
+        }
+        let new = UUID()
+
+        try await save(id: new, limit: 2)
+
+        XCTAssertEqual(storedNames(), names(ids + [new]).union(["notes.txt", "leftover"]))
+    }
+
+    func testTrimming_leavesOtherUsersRecords() async throws {
+        store.setSavingEnabled(true, for: "user-1")
+        store.setSavingEnabled(true, for: "user-2")
+        let others = try await saveRecords(aged: [30, 20, 10], for: "user-2")
+        _ = try await saveRecords(aged: [2, 1])
+        let new = UUID()
+
+        try await save(id: new, limit: 1)
+
+        XCTAssertEqual(storedNames(), names(others + [new]))
+        let usage = try await store.usage(for: "user-2")
+        XCTAssertEqual(usage.count, 3)
+    }
+
     func testUsage_ignoresOtherFiles() async throws {
         store.setSavingEnabled(true, for: "user-1")
         try await save()
@@ -223,7 +372,7 @@ final class FileRouteHistoryStoreTests: XCTestCase {
         broken.setSavingEnabled(true, for: "user-1")
 
         do {
-            try await broken.save(route(), id: UUID(), destination: .work, for: "user-1")
+            try await broken.save(route(), id: UUID(), destination: .work, for: "user-1", limit: 10)
             XCTFail("Expected an error")
         } catch {}
 
@@ -295,7 +444,7 @@ final class FileRouteHistoryStoreTests: XCTestCase {
         let inert = InertRouteHistoryStore()
         inert.setSavingEnabled(true, for: "user-1")
 
-        try await inert.save(route(), id: UUID(), destination: .work, for: "user-1")
+        try await inert.save(route(), id: UUID(), destination: .work, for: "user-1", limit: 1)
         let usage = try await inert.usage(for: "user-1")
         try await inert.deleteAll(for: "user-1")
 

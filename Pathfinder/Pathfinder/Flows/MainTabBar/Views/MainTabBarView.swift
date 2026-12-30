@@ -13,6 +13,7 @@ struct MainTabBarView: View {
     private let mainScreenServices: MainScreenServices
     private let authenticationService: any AuthenticationServicing
     private let appearanceSettings: AppearanceSettings
+    private let premiumStatus: PremiumStatus
     private let onSignedOut: () -> Void
     private let onLogin: () -> Void
 
@@ -21,6 +22,7 @@ struct MainTabBarView: View {
         mainScreenServices: MainScreenServices = MainScreenServices(),
         authenticationService: any AuthenticationServicing = InertAuthenticationService(),
         appearanceSettings: AppearanceSettings = AppearanceSettings(),
+        premiumStatus: PremiumStatus = PremiumStatus(),
         onSignedOut: @escaping () -> Void = {},
         onLogin: @escaping () -> Void = {}
     ) {
@@ -28,6 +30,7 @@ struct MainTabBarView: View {
         self.mainScreenServices = mainScreenServices
         self.authenticationService = authenticationService
         self.appearanceSettings = appearanceSettings
+        self.premiumStatus = premiumStatus
         self.onSignedOut = onSignedOut
         self.onLogin = onLogin
     }
@@ -40,6 +43,10 @@ struct MainTabBarView: View {
                 }
             }
         }
+        .modifier(PremiumRefresh(
+            authenticationService: authenticationService,
+            premiumStatus: premiumStatus
+        ))
     }
 
     @ViewBuilder
@@ -49,7 +56,8 @@ struct MainTabBarView: View {
             MainView(
                 viewModel: MainViewModel(
                     services: mainScreenServices,
-                    currentUserID: { [authenticationService] in authenticationService.currentUser?.id }
+                    currentUserID: { [authenticationService] in authenticationService.currentUser?.id },
+                    historyLimit: { [premiumStatus] in premiumStatus.historyLimit(for: $0) }
                 ),
                 mapRendering: mainScreenServices.mapRendering
             )
@@ -57,13 +65,35 @@ struct MainTabBarView: View {
             AccountView(
                 viewModel: AccountViewModel(
                     authenticationService: authenticationService,
-                    routeHistoryStore: mainScreenServices.routeHistoryStore
+                    routeHistoryStore: mainScreenServices.routeHistoryStore,
+                    premiumStatus: premiumStatus
                 ),
                 onSignedOut: onSignedOut,
                 onLogin: onLogin
             )
         case .settings:
             SettingsView(viewModel: SettingsViewModel(appearance: appearanceSettings))
+        }
+    }
+}
+
+/// Reads the plan of a signed-in user when the tab bar appears and whenever the
+/// scene becomes active. The scene phase is read here, so that a change of it
+/// does not rebuild the tabs.
+private struct PremiumRefresh: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
+
+    let authenticationService: any AuthenticationServicing
+    let premiumStatus: PremiumStatus
+
+    func body(content: Content) -> some View {
+        // `initial` covers the appearance, so no `onAppear` is needed.
+        content.onChange(of: scenePhase, initial: true) { _, phase in
+            guard phase == .active, let userID = authenticationService.currentUser?.id else { return }
+            Task {
+                // The store logs a failure, and the last known plan stays.
+                _ = try? await premiumStatus.refresh(for: userID)
+            }
         }
     }
 }

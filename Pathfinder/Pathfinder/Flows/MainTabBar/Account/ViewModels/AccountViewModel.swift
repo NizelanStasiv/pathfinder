@@ -34,6 +34,7 @@ final class AccountViewModel {
 
     private let authenticationService: any AuthenticationServicing
     private let routeHistoryStore: any RouteHistoryStoring
+    private let premiumStatus: PremiumStatus
     /// Identifies the newest usage load, so older results are dropped.
     @ObservationIgnored private var usageRequest = 0
 
@@ -58,6 +59,10 @@ final class AccountViewModel {
         return letters.isEmpty ? nil : String(letters).uppercased()
     }
 
+    var isSubscribed: Bool {
+        user.map { premiumStatus.plan(for: $0.id) == .pro } ?? false
+    }
+
     var historyUsageText: String {
         switch historyUsage {
         case .unknown:
@@ -72,13 +77,19 @@ final class AccountViewModel {
     init(
         authenticationService: any AuthenticationServicing = InertAuthenticationService(),
         model: AccountModel = AccountModel(title: String(localized: "Account")),
-        routeHistoryStore: any RouteHistoryStoring = InertRouteHistoryStore()
+        routeHistoryStore: any RouteHistoryStoring = InertRouteHistoryStore(),
+        premiumStatus: PremiumStatus = PremiumStatus()
     ) {
         self.authenticationService = authenticationService
         self.model = model
         self.routeHistoryStore = routeHistoryStore
+        self.premiumStatus = premiumStatus
         user = authenticationService.currentUser
         isSavingHistory = user.map { routeHistoryStore.isSavingEnabled(for: $0.id) } ?? false
+    }
+
+    func makeSubscriptionViewModel() -> SubscriptionViewModel {
+        SubscriptionViewModel(authenticationService: authenticationService, premiumStatus: premiumStatus)
     }
 
     /// The service is not observable, so the screen asks again when it appears.
@@ -147,6 +158,7 @@ final class AccountViewModel {
             if let userID {
                 // The account is gone, so a failure here is not reported. The store logs it.
                 try? await routeHistoryStore.deleteAll(for: userID)
+                premiumStatus.forget(userID: userID)
             }
             refresh()
             return true

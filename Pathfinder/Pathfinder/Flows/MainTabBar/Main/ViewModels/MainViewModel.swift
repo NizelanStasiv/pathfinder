@@ -46,6 +46,8 @@ final class MainViewModel {
     private let routeHistoryStore: any RouteHistoryStoring
     /// `nil` for a guest. Read at the moment of saving.
     private let currentUserID: () -> String?
+    /// How many saved paths the user keeps, `nil` for all. Read at the moment of saving.
+    private let historyLimit: (String) -> Int?
     /// One per chosen destination, so that a new mode or a retry replaces the entry.
     @ObservationIgnored private var destinationID = UUID()
     /// The last queued save. Each one waits for the one before it.
@@ -80,7 +82,8 @@ final class MainViewModel {
         downloadKeepAlive: any DownloadKeepingAlive = InertDownloadKeepAlive(),
         locationTimeout: Duration = .seconds(15),
         routeHistoryStore: any RouteHistoryStoring = InertRouteHistoryStore(),
-        currentUserID: @escaping () -> String? = { nil }
+        currentUserID: @escaping () -> String? = { nil },
+        historyLimit: @escaping (String) -> Int? = { _ in nil }
     ) {
         self.model = model
         self.routeProvider = routeProvider
@@ -89,10 +92,15 @@ final class MainViewModel {
         self.locationTimeout = locationTimeout
         self.routeHistoryStore = routeHistoryStore
         self.currentUserID = currentUserID
+        self.historyLimit = historyLimit
         offlineMaps = OfflineMapsViewModel(provider: offlineMapProvider, keepAlive: downloadKeepAlive)
     }
 
-    convenience init(services: MainScreenServices, currentUserID: @escaping () -> String? = { nil }) {
+    convenience init(
+        services: MainScreenServices,
+        currentUserID: @escaping () -> String? = { nil },
+        historyLimit: @escaping (String) -> Int? = { _ in nil }
+    ) {
         self.init(
             routeProvider: services.routeProvider,
             locationProvider: services.locationProvider,
@@ -100,7 +108,8 @@ final class MainViewModel {
             transitDirectionsOpener: services.transitDirectionsOpener,
             downloadKeepAlive: services.downloadKeepAlive,
             routeHistoryStore: services.routeHistoryStore,
-            currentUserID: currentUserID
+            currentUserID: currentUserID,
+            historyLimit: historyLimit
         )
     }
 
@@ -221,9 +230,15 @@ final class MainViewModel {
     private func save(_ route: TravelRoute) {
         guard let destination, let userID = currentUserID() else { return }
         let previous = saveTask
-        saveTask = Task { [routeHistoryStore, destinationID] in
+        saveTask = Task { [routeHistoryStore, destinationID, historyLimit] in
             await previous?.value
-            try? await routeHistoryStore.save(route, id: destinationID, destination: destination, for: userID)
+            try? await routeHistoryStore.save(
+                route,
+                id: destinationID,
+                destination: destination,
+                for: userID,
+                limit: historyLimit(userID)
+            )
         }
     }
 

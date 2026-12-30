@@ -19,6 +19,7 @@ struct AppDependencies {
     var downloadKeepAlive: any DownloadKeepingAlive = InertDownloadKeepAlive()
     var routeHistoryStore: any RouteHistoryStoring = InertRouteHistoryStore()
     var appearanceSettings = AppearanceSettings()
+    var premiumStatus = PremiumStatus()
 
     var mainScreenServices: MainScreenServices {
         MainScreenServices(
@@ -59,7 +60,8 @@ struct AppDependencies {
                 downloadKeepAlive: InertDownloadKeepAlive(),
                 routeHistoryStore: InertRouteHistoryStore(),
                 // In memory, so that runs do not affect each other.
-                appearanceSettings: AppearanceSettings()
+                appearanceSettings: AppearanceSettings(),
+                premiumStatus: PremiumStatus()
             )
         }
 
@@ -82,7 +84,8 @@ struct AppDependencies {
             mapRendering: .mapbox,
             downloadKeepAlive: UIKitDownloadKeepAlive(),
             routeHistoryStore: FileRouteHistoryStore(),
-            appearanceSettings: AppearanceSettings(defaults: .standard)
+            appearanceSettings: AppearanceSettings(defaults: .standard),
+            premiumStatus: PremiumStatus(store: FirestorePremiumStore(), defaults: .standard)
         )
     }
 }

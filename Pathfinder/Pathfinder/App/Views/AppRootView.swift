@@ -13,12 +13,14 @@ struct AppRootView: View {
     private let authenticationService: any AuthenticationServicing
     private let mainScreenServices: MainScreenServices
     private let appearanceSettings: AppearanceSettings
+    private let premiumStatus: PremiumStatus
 
     init(
         viewModel: AppViewModel? = nil,
         authenticationService: any AuthenticationServicing = InertAuthenticationService(),
         mainScreenServices: MainScreenServices = MainScreenServices(),
-        appearanceSettings: AppearanceSettings = AppearanceSettings()
+        appearanceSettings: AppearanceSettings = AppearanceSettings(),
+        premiumStatus: PremiumStatus = PremiumStatus()
     ) {
         // State keeps the first view model, so a later init cannot reset the flow.
         _viewModel = State(
@@ -27,6 +29,7 @@ struct AppRootView: View {
         self.authenticationService = authenticationService
         self.mainScreenServices = mainScreenServices
         self.appearanceSettings = appearanceSettings
+        self.premiumStatus = premiumStatus
     }
 
     var body: some View {
@@ -48,6 +51,7 @@ struct AppRootView: View {
                 mainScreenServices: mainScreenServices,
                 authenticationService: authenticationService,
                 appearanceSettings: appearanceSettings,
+                premiumStatus: premiumStatus,
                 onSignedOut: { viewModel.show(.onboarding) },
                 onLogin: { viewModel.openAuthentication() }
             )

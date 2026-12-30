@@ -21,7 +21,15 @@ protocol RouteHistoryStoring {
     /// Turning saving off keeps what is already stored.
     func setSavingEnabled(_ isEnabled: Bool, for userID: String)
     /// Does nothing while saving is off. The same `id` replaces the earlier entry.
-    func save(_ route: TravelRoute, id: UUID, destination: GeoPoint, for userID: String) async throws
+    /// Then removes the oldest records above `limit`, but never the saved one;
+    /// `nil` removes nothing. A failure to remove them is not thrown.
+    func save(
+        _ route: TravelRoute,
+        id: UUID,
+        destination: GeoPoint,
+        for userID: String,
+        limit: Int?
+    ) async throws
     func usage(for userID: String) async throws -> RouteHistoryUsage
     /// Removes the user's records and preference. Succeeds if there are none.
     func deleteAll(for userID: String) async throws

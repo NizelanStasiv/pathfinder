@@ -9,6 +9,8 @@ final class MainViewModelHistoryTests: XCTestCase {
     private var locations: FakeLocationProvider!
     private var store: FakeRouteHistoryStore!
     private var userID: String?
+    private var limit: Int?
+    private var limitRequests: [String] = []
     private var viewModel: MainViewModel!
     private var observation: Task<Void, Never>?
 
@@ -17,11 +19,17 @@ final class MainViewModelHistoryTests: XCTestCase {
         locations = FakeLocationProvider()
         store = FakeRouteHistoryStore()
         userID = "user-1"
+        limit = PremiumStatus.freeHistoryLimit
+        limitRequests = []
         viewModel = MainViewModel(
             routeProvider: routes,
             locationProvider: locations,
             routeHistoryStore: store,
-            currentUserID: { [unowned self] in self.userID }
+            currentUserID: { [unowned self] in self.userID },
+            historyLimit: { [unowned self] userID in
+                self.limitRequests.append(userID)
+                return self.limit
+            }
         )
         let viewModel: MainViewModel = viewModel
         observation = Task { await viewModel.observeLocation() }
@@ -167,6 +175,62 @@ final class MainViewModelHistoryTests: XCTestCase {
         viewModel.retryRoute()
         await answer(1, .success(route(2)))
         await saved(2)
+    }
+
+    // MARK: - History limit
+
+    func testSave_passesTheLimitOfTheSignedInUser() async {
+        await fix()
+        viewModel.setDestination(.work)
+
+        await answer(0, .success(route()))
+
+        await saved(1)
+        XCTAssertEqual(store.saves.map(\.limit), [PremiumStatus.freeHistoryLimit])
+        XCTAssertEqual(limitRequests, ["user-1"])
+    }
+
+    func testSave_unknownLimit_passesNil() async {
+        limit = nil
+        await fix()
+        viewModel.setDestination(.work)
+
+        await answer(0, .success(route()))
+
+        await saved(1)
+        XCTAssertEqual(store.saves.map(\.limit), [nil])
+    }
+
+    func testGuest_neverAsksForALimit() async {
+        userID = nil
+        await fix()
+        viewModel.setDestination(.work)
+
+        await answer(0, .success(route()))
+        await wait { self.viewModel.routeState == .loaded(self.route()) }
+
+        XCTAssertEqual(limitRequests, [])
+    }
+
+    func testQueuedSave_usesTheLimitAtTheTimeItRuns() async {
+        store.holdsSaves = true
+        await fix()
+        viewModel.setDestination(.work)
+        await answer(0, .success(route(1)))
+        await saved(1)
+        // Queued behind the held save, while the limit is still the free one.
+        viewModel.selectTravelMode(.driving)
+        await answer(1, .success(route(2)))
+        await wait { self.viewModel.routeState == .loaded(self.route(2)) }
+
+        limit = PremiumStatus.proHistoryLimit
+        store.releaseSave()
+
+        await saved(2)
+        XCTAssertEqual(
+            store.saves.map(\.limit),
+            [PremiumStatus.freeHistoryLimit, PremiumStatus.proHistoryLimit]
+        )
     }
 
     // MARK: - Location access

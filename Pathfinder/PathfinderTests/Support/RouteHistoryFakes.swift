@@ -9,6 +9,7 @@ final class FakeRouteHistoryStore: RouteHistoryStoring {
         let id: UUID
         let destination: GeoPoint
         let userID: String
+        let limit: Int?
     }
 
     var enabledUsers: Set<String> = []
@@ -40,8 +41,14 @@ final class FakeRouteHistoryStore: RouteHistoryStoring {
         }
     }
 
-    func save(_ route: TravelRoute, id: UUID, destination: GeoPoint, for userID: String) async throws {
-        saves.append(Save(route: route, id: id, destination: destination, userID: userID))
+    func save(
+        _ route: TravelRoute,
+        id: UUID,
+        destination: GeoPoint,
+        for userID: String,
+        limit: Int?
+    ) async throws {
+        saves.append(Save(route: route, id: id, destination: destination, userID: userID, limit: limit))
         if holdsSaves {
             await withCheckedContinuation { pendingSaves.append($0) }
         }
