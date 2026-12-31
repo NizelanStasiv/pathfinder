@@ -13,11 +13,12 @@ final class HistoryPanelTests: XCTestCase {
         hosted = nil
     }
 
-    private func host(_ count: Int, hasError: Bool = false) throws -> HostedView {
+    private func host(_ count: Int, hasError: Bool = false, hiddenBeyond: Int? = nil) throws -> HostedView {
         hosted?.tearDown()
         let hosted = try HostedView(HistoryPanel(
             entries: RouteHistoryEntry.stubs(count), hasError: hasError, isRetrying: false,
-            maxHeight: maxHeight, onSelect: { _ in }, onDelete: { _ in }, onReachEnd: {}, onRetry: {}
+            maxHeight: maxHeight, onSelect: { _ in }, onDelete: { _ in }, onReachEnd: {}, onRetry: {},
+            hiddenBeyond: hiddenBeyond
         ))
         self.hosted = hosted
         return hosted
@@ -71,5 +72,45 @@ final class HistoryPanelTests: XCTestCase {
         for names in actions {
             XCTAssertEqual(names.filter { $0 == "Delete" }.count, 1, "\(actions)")
         }
+    }
+
+    // MARK: - Hidden paths
+
+    /// The text on screen once it contains `expected`, with line breaks as spaces.
+    private func text(of hosted: HostedView, containing expected: String) async -> String {
+        func read() -> String { hosted.recognizedText().replacingOccurrences(of: "\n", with: " ") }
+        let shown = await hosted.waitUntil { read().contains(expected) }
+        XCTAssertTrue(shown, read())
+        return read()
+    }
+
+    func testHiddenFooter_belowTheFreeLimit_offersPro() async throws {
+        let hosted = try host(2, hiddenBeyond: PremiumStatus.freeHistoryLimit)
+
+        let text = await text(of: hosted, containing: "See Pathfinder Pro")
+
+        XCTAssertTrue(text.contains("Older paths are hidden"), text)
+        XCTAssertTrue(text.contains("shows up to 100"), text)
+    }
+
+    func testHiddenFooter_atTheProLimit_isTextOnly() async throws {
+        let hosted = try host(2, hiddenBeyond: PremiumStatus.proHistoryLimit)
+
+        let text = await text(of: hosted, containing: "Only the newest 100 paths are shown")
+
+        XCTAssertFalse(text.contains("See Pathfinder Pro"), text)
+        XCTAssertFalse(text.contains("Older paths are hidden"), text)
+    }
+
+    func testWithoutHiddenPaths_thereIsNoFooter() async throws {
+        let hosted = try host(2)
+        _ = await listHeights(hosted)
+
+        // The rows are read, so a footer would be too.
+        let text = await text(of: hosted, containing: "About 10")
+
+        XCTAssertFalse(text.contains("Pathfinder Pro"), text)
+        XCTAssertFalse(text.contains("Older paths"), text)
+        XCTAssertFalse(text.contains("Only the newest"), text)
     }
 }

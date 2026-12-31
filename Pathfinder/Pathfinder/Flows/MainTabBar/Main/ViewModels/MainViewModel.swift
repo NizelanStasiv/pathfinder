@@ -98,7 +98,6 @@ final class MainViewModel {
         locationTimeout: Duration = .seconds(15),
         routeHistoryStore: any RouteHistoryStoring = InertRouteHistoryStore(),
         currentUserID: @escaping () -> String? = { nil },
-        historyLimit: @escaping @MainActor (String) async -> Int? = { _ in nil },
         hasWorldwideTransit: @escaping () -> Bool = { true }
     ) {
         self.model = model
@@ -108,18 +107,13 @@ final class MainViewModel {
         self.locationTimeout = locationTimeout
         self.currentUserID = currentUserID
         self.hasWorldwideTransit = hasWorldwideTransit
-        saving = RouteSaving(
-            store: routeHistoryStore,
-            currentUserID: currentUserID,
-            historyLimit: historyLimit
-        )
+        saving = RouteSaving(store: routeHistoryStore, currentUserID: currentUserID)
         offlineMaps = OfflineMapsViewModel(provider: offlineMapProvider, keepAlive: downloadKeepAlive)
     }
 
     convenience init(
         services: MainScreenServices,
         currentUserID: @escaping () -> String? = { nil },
-        historyLimit: @escaping @MainActor (String) async -> Int? = { _ in nil },
         hasWorldwideTransit: @escaping () -> Bool = { true }
     ) {
         self.init(
@@ -130,7 +124,6 @@ final class MainViewModel {
             downloadKeepAlive: services.downloadKeepAlive,
             routeHistoryStore: services.routeHistoryStore,
             currentUserID: currentUserID,
-            historyLimit: historyLimit,
             hasWorldwideTransit: hasWorldwideTransit
         )
     }

@@ -19,8 +19,6 @@ struct FirestoreRouteHistoryStore: RouteHistoryStoring {
     private static let timeout = Duration.seconds(10)
     /// How long a write or deletion waits for a rejection before it counts as queued.
     private static let rejectionTimeout = Duration.seconds(3)
-    /// Paths removed by one `trim` at most, as whole documents are downloaded.
-    private static let trimBatchSize = 50
 
     private let database: Firestore
     private let defaults: UserDefaults
@@ -210,94 +208,6 @@ struct FirestoreRouteHistoryStore: RouteHistoryStoring {
         } catch {
             log(error, operation: "Usage")
             throw Self.historyError(error)
-        }
-        return result.withLock { $0 }
-    }
-
-    /// Deletion is permanent, so every doubt removes less. The paths are counted
-    /// again after the oldest were read: if another device trimmed in between,
-    /// this one does not remove newer paths on top.
-    func trim(to limit: Int, keeping id: UUID, for userID: String) async throws {
-        guard limit > 0, isSavingEnabled(for: userID), !gate.isBlocked(userID) else { return }
-        let generation = gate.generation(of: userID)
-        let database = database
-        do {
-            // Aggregations ignore local writes, so those are sent first.
-            try await BoundedCompletion.wait(timeout: Self.timeout) { finish in
-                database.waitForPendingWrites(completion: finish)
-            }
-            let excess = try await serverCount(for: userID) - limit
-            guard excess > 0 else { return }
-            // A save the server rejected after all must not cost an older path.
-            guard try await isOnServer(id, for: userID) else { return }
-            let oldest = try await oldestReferences(
-                for: userID,
-                // One more, in case `id` is among them.
-                count: min(excess, Self.trimBatchSize) + 1
-            )
-            let remaining = try await serverCount(for: userID) - limit
-            let count = min(excess, remaining, Self.trimBatchSize)
-            guard count > 0 else { return }
-            let doomed = Array(oldest.filter { $0.documentID != id.uuidString }.prefix(count))
-
-            // No suspension between this check and the deletion.
-            guard isSavingEnabled(for: userID), !gate.isBlocked(userID),
-                  gate.generation(of: userID) == generation
-            else { return }
-            // Unlike a batch, a transaction is never queued while offline.
-            try await BoundedCompletion.wait(timeout: Self.timeout) { finish in
-                database.runTransaction({ @Sendable transaction, _ in
-                    for reference in doomed {
-                        transaction.deleteDocument(reference)
-                    }
-                    return nil
-                }, completion: { @Sendable _, error in finish(error) })
-            }
-        } catch {
-            log(error, operation: "Trimming")
-            throw Self.historyError(error)
-        }
-    }
-
-    private func serverCount(for userID: String) async throws -> Int {
-        let count = AggregateField.count()
-        let query = paths(of: userID).aggregate([count])
-        let result = OSAllocatedUnfairLock(initialState: 0)
-        try await BoundedCompletion.wait(timeout: Self.timeout) { finish in
-            query.getAggregation(source: .server) { snapshot, error in
-                let value = (snapshot?.get(count) as? NSNumber)?.intValue ?? 0
-                result.withLock { $0 = value }
-                finish(error)
-            }
-        }
-        return result.withLock { $0 }
-    }
-
-    private func isOnServer(_ id: UUID, for userID: String) async throws -> Bool {
-        let document = paths(of: userID).document(id.uuidString)
-        let result = OSAllocatedUnfairLock(initialState: false)
-        try await BoundedCompletion.wait(timeout: Self.timeout) { finish in
-            document.getDocument(source: .server) { snapshot, error in
-                let exists = snapshot?.exists ?? false
-                result.withLock { $0 = exists }
-                finish(error)
-            }
-        }
-        return result.withLock { $0 }
-    }
-
-    /// Ordered by one field, so the automatic index is enough.
-    private func oldestReferences(for userID: String, count: Int) async throws -> [DocumentReference] {
-        let query = paths(of: userID)
-            .order(by: "savedAt")
-            .limit(to: count)
-        let result = OSAllocatedUnfairLock<[DocumentReference]>(initialState: [])
-        try await BoundedCompletion.wait(timeout: Self.timeout) { finish in
-            query.getDocuments(source: .server) { snapshot, error in
-                let references = snapshot?.documents.map(\.reference) ?? []
-                result.withLock { $0 = references }
-                finish(error)
-            }
         }
         return result.withLock { $0 }
     }

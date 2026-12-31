@@ -42,6 +42,11 @@ nonisolated enum UserDocument {
         [premiumField: plan.rawValue, lastActiveAtField: FieldValue.serverTimestamp()]
     }
 
+    /// For an update of an existing document: deletes the plan, nothing else.
+    static func premiumRemovalFields() -> [String: Any] {
+        [premiumField: FieldValue.delete(), lastActiveAtField: FieldValue.serverTimestamp()]
+    }
+
     /// `nil` without the field. Any other value than a known plan throws, so
     /// that it is not taken for "no plan".
     static func premiumPlan(from data: [String: Any]?) throws -> PremiumPlan? {

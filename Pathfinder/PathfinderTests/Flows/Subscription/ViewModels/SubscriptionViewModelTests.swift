@@ -146,7 +146,7 @@ final class SubscriptionViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.notice, .failed(.purchase, .unrecognizedPlan))
         XCTAssertFalse(viewModel.isSubscribed)
         XCTAssertFalse(viewModel.isWorking)
-        XCTAssertNil(premium.historyLimit(for: "user-1"))
+        XCTAssertEqual(premium.historyLimit(for: "user-1"), PremiumStatus.freeHistoryLimit)
     }
 
     func testPurchase_canBeRetriedAfterAFailure() async {
@@ -289,6 +289,121 @@ final class SubscriptionViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.confirmation, .restore)
     }
 
+    // MARK: - Ending the subscription
+
+    private func makeSubscriber() async throws -> SubscriptionViewModel {
+        try await premium.activate(.pro, for: "user-1")
+        return makeViewModel()
+    }
+
+    func testEndSubscription_withoutOne_asksNothing() {
+        let viewModel = makeViewModel()
+
+        viewModel.requestEndSubscription()
+
+        assertIdle(viewModel)
+        XCTAssertEqual(store.removals, [])
+    }
+
+    func testEndSubscription_asGuest_asksNothing() {
+        service.currentUser = nil
+        let viewModel = makeViewModel()
+
+        viewModel.requestEndSubscription()
+
+        XCTAssertNil(viewModel.prompt)
+    }
+
+    func testEndSubscription_onlyAsksForConfirmationAndCanBeKept() async throws {
+        let viewModel = try await makeSubscriber()
+
+        viewModel.requestEndSubscription()
+        XCTAssertEqual(viewModel.confirmation, .endSubscription)
+        viewModel.dismissPrompt()
+
+        assertIdle(viewModel)
+        XCTAssertEqual(store.removals, [])
+        XCTAssertTrue(viewModel.isSubscribed)
+        XCTAssertEqual(viewModel.endedSubscriptionCount, 0)
+    }
+
+    func testConfirmedEndSubscription_endsPro_andItCanBeBoughtAgain() async throws {
+        let viewModel = try await makeSubscriber()
+        viewModel.requestEndSubscription()
+
+        await viewModel.confirm(.endSubscription)
+
+        XCTAssertEqual(store.removals, ["user-1"])
+        XCTAssertFalse(viewModel.isSubscribed)
+        XCTAssertEqual(viewModel.endedSubscriptionCount, 1)
+        assertIdle(viewModel)
+
+        viewModel.requestPurchase()
+        XCTAssertEqual(viewModel.confirmation, .purchase)
+        await viewModel.confirm(.purchase)
+        XCTAssertTrue(viewModel.isSubscribed)
+
+        viewModel.requestEndSubscription()
+        await viewModel.confirm(.endSubscription)
+        XCTAssertFalse(viewModel.isSubscribed)
+        XCTAssertEqual(viewModel.endedSubscriptionCount, 2)
+    }
+
+    func testFailedEndSubscription_saysWhyAndKeepsPro() async throws {
+        let viewModel = try await makeSubscriber()
+        let cases: [(any Error, SubscriptionNotice.Failure)] = [
+            (AuthenticationError.network, .offline),
+            (CocoaError(.fileReadUnknown), .unknown)
+        ]
+        for (error, failure) in cases {
+            store.removalError = error
+
+            await viewModel.confirm(.endSubscription)
+
+            XCTAssertEqual(viewModel.notice, .failed(.endSubscription, failure), "\(error)")
+            XCTAssertTrue(viewModel.isSubscribed)
+            XCTAssertFalse(viewModel.isWorking)
+            XCTAssertEqual(viewModel.endedSubscriptionCount, 0)
+        }
+    }
+
+    /// The status becomes unknown, which is not an ended subscription.
+    func testEndSubscription_overAnUnrecognizedPlan_saysSoAndCountsNothing() async throws {
+        let viewModel = try await makeSubscriber()
+        store.removalError = PremiumError.unrecognizedPlan
+
+        await viewModel.confirm(.endSubscription)
+
+        XCTAssertEqual(viewModel.notice, .failed(.endSubscription, .unrecognizedPlan))
+        XCTAssertFalse(viewModel.isSubscribed)
+        XCTAssertFalse(viewModel.isWorking)
+        XCTAssertEqual(viewModel.endedSubscriptionCount, 0)
+    }
+
+    func testWhileEndingTheSubscription_otherActionsAreIgnored() async throws {
+        let viewModel = try await makeSubscriber()
+        let reached = expectation(description: "removal running")
+        store.removalGate.onReached = { reached.fulfill() }
+        let first = Task { await viewModel.confirm(.endSubscription) }
+        await fulfillment(of: [reached], timeout: 5)
+        store.removalGate.onReached = nil
+        XCTAssertEqual(viewModel.workingAction, .endSubscription)
+        XCTAssertTrue(viewModel.isWorking)
+
+        await viewModel.confirm(.endSubscription)
+        await viewModel.confirm(.restore)
+        viewModel.requestEndSubscription()
+        viewModel.requestRestore()
+
+        XCTAssertEqual(store.removals.count, 1)
+        XCTAssertEqual(store.reads, [])
+        XCTAssertNil(viewModel.prompt)
+        store.removalGate.open()
+        await first.value
+        assertIdle(viewModel)
+        XCTAssertFalse(viewModel.isSubscribed)
+    }
+
     // MARK: - Notices
 
     func testNoticeTexts() {
@@ -297,7 +412,8 @@ final class SubscriptionViewModelTests: XCTestCase {
             (.nothingToRestore, "No subscription found", "no Pathfinder Pro subscription"),
             (.failed(.purchase, .offline), "Couldn't complete purchase", "internet connection"),
             (.failed(.restore, .unrecognizedPlan), "Couldn't restore purchase", "Update the app"),
-            (.failed(.restore, .unknown), "Couldn't restore purchase", "Something went wrong")
+            (.failed(.restore, .unknown), "Couldn't restore purchase", "Something went wrong"),
+            (.failed(.endSubscription, .offline), "Couldn't cancel subscription", "internet connection")
         ]
         for (notice, title, part) in cases {
             XCTAssertEqual(notice.title, title)

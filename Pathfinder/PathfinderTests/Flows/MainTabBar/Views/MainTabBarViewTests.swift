@@ -72,7 +72,46 @@ final class MainTabBarViewTests: XCTestCase {
 
         XCTAssertTrue(listening)
         XCTAssertEqual(store.listeners.first?.userID, "user-1")
+        XCTAssertEqual(store.listeners.first?.limit, PremiumStatus.freeHistoryLimit)
+    }
+
+    func testMainTab_ofAProUser_listensForAWholePage() async throws {
+        let store = FakeRouteHistoryStore()
+        let premium = PremiumStatus()
+        try await premium.activate(.pro, for: "user-1")
+        let hosted = try HostedView(MainTabBarView(
+            viewModel: MainTabBarViewModel(),
+            mainScreenServices: MainScreenServices(routeHistoryStore: store),
+            authenticationService: FakeAuthenticationService(currentUser: .stub()),
+            premiumStatus: premium
+        ))
+        self.hosted = hosted
+
+        let listening = await hosted.waitUntil { !store.listeners.isEmpty }
+
+        XCTAssertTrue(listening)
         XCTAssertEqual(store.listeners.first?.limit, RouteHistoryViewModel.pageSize)
+    }
+
+    func testMainTab_afterAPurchase_listensAgainWithTheProLimit() async throws {
+        let store = FakeRouteHistoryStore()
+        let premium = PremiumStatus()
+        let hosted = try HostedView(MainTabBarView(
+            viewModel: MainTabBarViewModel(),
+            mainScreenServices: MainScreenServices(routeHistoryStore: store),
+            authenticationService: FakeAuthenticationService(currentUser: .stub()),
+            premiumStatus: premium
+        ))
+        self.hosted = hosted
+        let listening = await hosted.waitUntil { !store.listeners.isEmpty }
+        XCTAssertTrue(listening)
+
+        try await premium.activate(.pro, for: "user-1")
+
+        let restarted = await hosted.waitUntil {
+            store.listeners.last?.limit == RouteHistoryViewModel.pageSize
+        }
+        XCTAssertTrue(restarted, "\(store.listeners.map(\.limit))")
     }
 
     func testSettingsTab_writesToTheInjectedAppearance() async throws {
@@ -98,10 +137,11 @@ final class MainTabBarViewTests: XCTestCase {
         let store = FakePremiumStore()
         store.plans["user-1"] = .pro
         let premium = PremiumStatus(store: store)
+        // A window made by a test has no active scene phase of its own.
         let hosted = try HostedView(MainTabBarView(
             authenticationService: FakeAuthenticationService(currentUser: .stub()),
             premiumStatus: premium
-        ))
+        ).environment(\.scenePhase, .active))
         self.hosted = hosted
 
         let refreshed = await hosted.waitUntil { premium.plan(for: "user-1") == .pro }
@@ -114,7 +154,7 @@ final class MainTabBarViewTests: XCTestCase {
         let hosted = try HostedView(MainTabBarView(
             authenticationService: FakeAuthenticationService(),
             premiumStatus: PremiumStatus(store: store)
-        ))
+        ).environment(\.scenePhase, .active))
         self.hosted = hosted
 
         let loaded = await hosted.waitUntil { hosted.tabBarController != nil }

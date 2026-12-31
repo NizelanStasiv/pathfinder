@@ -12,11 +12,15 @@ final class FakePremiumStore: PremiumStoring {
     var plans: [String: PremiumPlan] = [:]
     var readError: (any Error)?
     var writeError: (any Error)?
+    var removalError: (any Error)?
     let readGate = Gate()
     let writeGate = Gate()
+    let removalGate = Gate()
     /// Calls that reached the store, in order.
     private(set) var reads: [String] = []
     private(set) var writes: [Write] = []
+    /// Users whose plan was asked to be removed.
+    private(set) var removals: [String] = []
 
     /// The answer is taken when the call starts, so that a held read is stale.
     func premiumPlan(for userID: String) async throws -> PremiumPlan? {
@@ -33,5 +37,12 @@ final class FakePremiumStore: PremiumStoring {
         await writeGate.pass()
         if let writeError { throw writeError }
         plans[userID] = plan
+    }
+
+    func removePremiumPlan(for userID: String) async throws {
+        removals.append(userID)
+        await removalGate.pass()
+        if let removalError { throw removalError }
+        plans[userID] = nil
     }
 }

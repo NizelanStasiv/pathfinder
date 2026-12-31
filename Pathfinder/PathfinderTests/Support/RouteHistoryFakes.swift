@@ -17,12 +17,6 @@ final class FakeRouteHistoryStore: RouteHistoryStoring {
         let userID: String
     }
 
-    struct Trim: Equatable {
-        let limit: Int
-        let id: UUID
-        let userID: String
-    }
-
     struct Listener {
         let userID: String
         let limit: Int
@@ -57,10 +51,6 @@ final class FakeRouteHistoryStore: RouteHistoryStoring {
     private(set) var deletedUserIDs: [String] = []
     private(set) var clearedUserIDs: [String] = []
     private(set) var deletions: [Deletion] = []
-    private(set) var trims: [Trim] = []
-    var trimError: (any Error)?
-    /// When its `onReached` is set, `trim` waits for `open()`.
-    let trimGate = Gate()
     private(set) var listeners: [Listener] = []
     private(set) var terminatedListeners: Set<Int> = []
     let deleteAllGate = Gate()
@@ -149,13 +139,6 @@ final class FakeRouteHistoryStore: RouteHistoryStoring {
     func releaseSave() {
         guard !pendingSaves.isEmpty else { return }
         pendingSaves.removeFirst().resume()
-    }
-
-    /// Only records the call.
-    func trim(to limit: Int, keeping id: UUID, for userID: String) async throws {
-        trims.append(Trim(limit: limit, id: id, userID: userID))
-        await trimGate.pass()
-        if let trimError { throw trimError }
     }
 
     func usage(for userID: String) async throws -> RouteHistoryUsage {

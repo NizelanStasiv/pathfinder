@@ -86,11 +86,6 @@ protocol RouteHistoryStoring {
     func entries(for userID: String, limit: Int) -> AsyncThrowingStream<RouteHistoryPage, any Error>
     /// Counts all paths on the server. Throws `RouteHistoryError.offline` when unreachable.
     func usage(for userID: String) async throws -> RouteHistoryUsage
-    /// Removes the oldest paths above `limit` on the server, but never `id`.
-    /// Removes nothing unless the server has `id`, saving is on and no removal
-    /// of all paths is running. May leave some of the excess for a later call.
-    /// Throws `RouteHistoryError.offline` when the server is unreachable.
-    func trim(to limit: Int, keeping id: UUID, for userID: String) async throws
     /// The entry leaves the stream at once, also offline. Throws only if the
     /// server rejects the deletion soon enough to be reported.
     func delete(id: UUID, for userID: String) async throws

@@ -9,8 +9,6 @@ final class MainViewModelHistoryTests: XCTestCase {
     private var locations: FakeLocationProvider!
     private var store: FakeRouteHistoryStore!
     private var userID: String?
-    private var limit: Int?
-    private var limitRequests: [String] = []
     private var viewModel: MainViewModel!
     private var observation: Task<Void, Never>?
 
@@ -19,17 +17,11 @@ final class MainViewModelHistoryTests: XCTestCase {
         locations = FakeLocationProvider()
         store = FakeRouteHistoryStore()
         userID = "user-1"
-        limit = PremiumStatus.freeHistoryLimit
-        limitRequests = []
         viewModel = MainViewModel(
             routeProvider: routes,
             locationProvider: locations,
             routeHistoryStore: store,
-            currentUserID: { [unowned self] in self.userID },
-            historyLimit: { [unowned self] userID in
-                self.limitRequests.append(userID)
-                return self.limit
-            }
+            currentUserID: { [unowned self] in self.userID }
         )
         let viewModel: MainViewModel = viewModel
         observation = Task { await viewModel.observeLocation() }
@@ -333,45 +325,6 @@ final class MainViewModelHistoryTests: XCTestCase {
         XCTAssertEqual(viewModel.routeState, .loaded(entry.route))
         XCTAssertFalse(viewModel.canShowRoute)
         XCTAssertNil(viewModel.cameraCommand)
-    }
-
-    // MARK: - History limit
-
-    func testSavedRoute_isTrimmedToTheLimitKeepingItsID() async {
-        await fix()
-        viewModel.setDestination(.work)
-
-        await answer(0, .success(route()))
-
-        await wait { self.store.trims.count == 1 }
-        XCTAssertEqual(limitRequests, ["user-1"])
-        XCTAssertEqual(
-            store.trims,
-            [.init(limit: PremiumStatus.freeHistoryLimit, id: store.saves[0].id, userID: "user-1")]
-        )
-    }
-
-    func testGuest_neverAsksForALimit() async {
-        userID = nil
-        await fix()
-        viewModel.setDestination(.work)
-
-        await answer(0, .success(route()))
-        await wait { self.viewModel.routeState == .loaded(self.route()) }
-        try? await Task.sleep(for: .milliseconds(100))
-
-        XCTAssertEqual(limitRequests, [])
-        XCTAssertEqual(store.trims, [])
-    }
-
-    func testShowingASavedPath_neverAsksForALimitOrTrims() async {
-        await fix()
-
-        viewModel.showSavedRoute(.stub(1))
-        try? await Task.sleep(for: .milliseconds(100))
-
-        XCTAssertEqual(limitRequests, [])
-        XCTAssertEqual(store.trims, [])
     }
 
     // MARK: - Location access

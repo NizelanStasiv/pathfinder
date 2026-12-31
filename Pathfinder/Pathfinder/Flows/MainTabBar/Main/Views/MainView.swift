@@ -329,7 +329,12 @@ struct MainView: View {
             },
             onDelete: { entry in Task { await history.requestDeletion(of: entry) } },
             onReachEnd: { history.loadMore() },
-            onRetry: { history.retry() }
+            onRetry: { history.retry() },
+            hiddenBeyond: history.hasHiddenEntries ? history.visibleLimit : nil,
+            onShowSubscription: {
+                history.close()
+                isShowingSubscription = true
+            }
         )
     }
 

@@ -505,86 +505,6 @@ final class FirestoreRouteHistoryStoreEmulatorTests: XCTestCase {
         _ = try await serverEntry(id, original: walking)
     }
 
-    // MARK: - Trimming
-
-    /// Saves one path per id, each on the server before the next, so the first is the oldest.
-    private func saveInOrder(_ count: Int) async throws -> [UUID] {
-        store.setSavingEnabled(true, for: userID)
-        let ids = (0..<count).map { _ in UUID() }
-        for id in ids {
-            try await save(walking, id: id)
-            try await flush()
-        }
-        return ids
-    }
-
-    private func serverIDs() async throws -> Set<String> {
-        Set(try await serverDocuments().map(\.documentID))
-    }
-
-    private func names(_ ids: [UUID]) -> Set<String> {
-        Set(ids.map(\.uuidString))
-    }
-
-    func testTrim_removesOnlyTheExcessOldestFirst() async throws {
-        let ids = try await saveInOrder(5)
-
-        try await store.trim(to: 3, keeping: ids[4], for: userID)
-
-        let left = try await serverIDs()
-        XCTAssertEqual(left, names(Array(ids[2...])))
-    }
-
-    func testTrim_neverRemovesTheKeptPathEvenWhenItIsTheOldest() async throws {
-        let ids = try await saveInOrder(4)
-
-        try await store.trim(to: 2, keeping: ids[0], for: userID)
-
-        let left = try await serverIDs()
-        XCTAssertEqual(left, names([ids[0], ids[3]]))
-    }
-
-    func testTrim_atTheLimitOrWithANonPositiveLimit_removesNothing() async throws {
-        let ids = try await saveInOrder(3)
-
-        for limit in [3, 4, 0, -1] {
-            try await store.trim(to: limit, keeping: ids[2], for: userID)
-        }
-
-        let left = try await serverIDs()
-        XCTAssertEqual(left, names(ids))
-    }
-
-    func testTrim_keepingAPathTheServerDoesNotHave_removesNothing() async throws {
-        let ids = try await saveInOrder(3)
-
-        try await store.trim(to: 1, keeping: UUID(), for: userID)
-
-        let left = try await serverIDs()
-        XCTAssertEqual(left, names(ids))
-    }
-
-    func testTrim_whileSavingIsOff_removesNothing() async throws {
-        let ids = try await saveInOrder(3)
-        store.setSavingEnabled(false, for: userID)
-
-        try await store.trim(to: 1, keeping: ids[2], for: userID)
-
-        let left = try await serverIDs()
-        XCTAssertEqual(left, names(ids))
-    }
-
-    func testTrim_whileAllPathsAreBeingRemoved_removesNothing() async throws {
-        let ids = try await saveInOrder(3)
-        gate.beginErasure(of: userID)
-        defer { gate.endErasure(of: userID) }
-
-        try await store.trim(to: 1, keeping: ids[2], for: userID)
-
-        let left = try await serverIDs()
-        XCTAssertEqual(left, names(ids))
-    }
-
     // MARK: - Premium rules
 
     private func assertPremiumDenied(_ value: Any, file: StaticString = #filePath, line: UInt = #line) async {
@@ -618,6 +538,115 @@ final class FirestoreRouteHistoryStoreEmulatorTests: XCTestCase {
         await assertDenied("Setting another user's plan") {
             try await document.setData(UserDocument.premiumFields(for: .pro), merge: true)
         }
+    }
+
+    // MARK: - Removing the plan
+
+    private func serverUser() async throws -> DocumentSnapshot {
+        try await userDocument(userID).getDocument(source: .server)
+    }
+
+    /// Writes the user document past the rules, as only the emulator allows, to
+    /// hold what a newer version of the app could have stored.
+    private func seedUnknownPlan(_ value: String) async throws {
+        let url = try XCTUnwrap(URL(string: "http://\(Self.host):\(Self.firestorePort)"
+            + "/v1/projects/demo-pathfinder/databases/(default)/documents/users/\(userID)"))
+        var request = URLRequest(url: url)
+        request.httpMethod = "PATCH"
+        request.setValue("Bearer owner", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "fields": ["premium": ["stringValue": value]]
+        ])
+        let (_, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    }
+
+    func testPremiumStore_removeKeepsTheOtherFieldsAndTheSavedPaths() async throws {
+        let premium = FirestorePremiumStore(database: owner.database)
+        try await userDocument(userID).setData([
+            "displayName": "Emulator User",
+            "email": "emulator@example.com",
+            "provider": "google",
+            "createdAt": Timestamp(date: Date(timeIntervalSince1970: 1_700_000_000)),
+            "lastActiveAt": FieldValue.serverTimestamp()
+        ])
+        try await premium.setPremiumPlan(.pro, for: userID)
+        store.setSavingEnabled(true, for: userID)
+        let id = UUID()
+        try await save(walking, id: id)
+        try await flush()
+        let beforeSnapshot = try await serverUser()
+        let before = try XCTUnwrap(beforeSnapshot.data())
+        XCTAssertEqual(before["premium"] as? String, "pro")
+
+        try await premium.removePremiumPlan(for: userID)
+
+        let afterSnapshot = try await serverUser()
+        let after = try XCTUnwrap(afterSnapshot.data())
+        XCTAssertEqual(Set(after.keys), Set(before.keys).subtracting(["premium"]))
+        for key in ["displayName", "email", "provider"] {
+            XCTAssertEqual(after[key] as? String, before[key] as? String, key)
+        }
+        XCTAssertEqual(after["createdAt"] as? Timestamp, before["createdAt"] as? Timestamp)
+        let plan = try await premium.premiumPlan(for: userID)
+        XCTAssertNil(plan)
+        let paths = try await serverDocuments()
+        XCTAssertEqual(paths.map(\.documentID), [id.uuidString])
+    }
+
+    func testPremiumStore_removeWithoutADocument_createsNone() async throws {
+        let before = try await serverUser()
+        XCTAssertFalse(before.exists)
+
+        try await FirestorePremiumStore(database: owner.database).removePremiumPlan(for: userID)
+
+        let after = try await serverUser()
+        XCTAssertFalse(after.exists)
+    }
+
+    func testPremiumStore_removeWithoutAPlan_changesNothing() async throws {
+        try await userDocument(userID).setData([
+            "email": "emulator@example.com",
+            "lastActiveAt": FieldValue.serverTimestamp()
+        ])
+        let beforeSnapshot = try await serverUser()
+        let before = try XCTUnwrap(beforeSnapshot.data())
+
+        try await FirestorePremiumStore(database: owner.database).removePremiumPlan(for: userID)
+
+        let afterSnapshot = try await serverUser()
+        let after = try XCTUnwrap(afterSnapshot.data())
+        XCTAssertEqual(Set(after.keys), ["email", "lastActiveAt"])
+        XCTAssertEqual(after["email"] as? String, "emulator@example.com")
+        XCTAssertEqual(after["lastActiveAt"] as? Timestamp, before["lastActiveAt"] as? Timestamp)
+    }
+
+    func testPremiumStore_removeOfAnUnknownPlan_throwsAndLeavesIt() async throws {
+        try await seedUnknownPlan("gold")
+
+        do {
+            try await FirestorePremiumStore(database: owner.database).removePremiumPlan(for: userID)
+            XCTFail("Expected an error")
+        } catch {
+            XCTAssertEqual(error as? PremiumError, .unrecognizedPlan, "\(error)")
+        }
+
+        let after = try await serverUser()
+        XCTAssertEqual(after.data()?["premium"] as? String, "gold")
+    }
+
+    func testPremiumStore_removeOfAnotherUsersPlan_isDenied() async throws {
+        try await FirestorePremiumStore(database: owner.database).setPremiumPlan(.pro, for: userID)
+        let other = try Self.client("other", appID: "1:222:ios:bb22")
+        _ = try await signInNewUser(other)
+        let userID = userID
+
+        await assertDenied("Removing another user's plan") {
+            try await FirestorePremiumStore(database: other.database).removePremiumPlan(for: userID)
+        }
+
+        let after = try await serverUser()
+        XCTAssertEqual(after.data()?["premium"] as? String, "pro")
     }
 
     // MARK: - Rejection and offline
@@ -822,9 +851,6 @@ final class FirestoreRouteHistoryStoreEmulatorTests: XCTestCase {
             base.entries(for: userID, limit: limit)
         }
         func usage(for userID: String) async throws -> RouteHistoryUsage { try await base.usage(for: userID) }
-        func trim(to limit: Int, keeping id: UUID, for userID: String) async throws {
-            try await base.trim(to: limit, keeping: id, for: userID)
-        }
         func delete(id: UUID, for userID: String) async throws { try await base.delete(id: id, for: userID) }
         func deleteAll(for userID: String) async throws { try await base.deleteAll(for: userID) }
     }

@@ -6,6 +6,8 @@ final class RouteHistoryViewModelTests: XCTestCase {
 
     private var store: FakeRouteHistoryStore!
     private var userID: String?
+    /// The visible limit of each user, none for a user without an entry.
+    private var limits: [String: Int] = [:]
     private var preferences: RouteHistoryPreferences!
     private var viewModel: RouteHistoryViewModel!
     private var observations: [Task<Void, Never>] = []
@@ -13,6 +15,7 @@ final class RouteHistoryViewModelTests: XCTestCase {
     override func setUp() async throws {
         store = FakeRouteHistoryStore()
         userID = "user-1"
+        limits = [:]
         preferences = RouteHistoryPreferences()
         viewModel = makeViewModel()
     }
@@ -26,7 +29,8 @@ final class RouteHistoryViewModelTests: XCTestCase {
         RouteHistoryViewModel(
             store: store,
             currentUserID: { [unowned self] in self.userID },
-            preferences: preferences
+            preferences: preferences,
+            visibleLimit: { [unowned self] in self.limits[$0] }
         )
     }
 
@@ -228,6 +232,204 @@ final class RouteHistoryViewModelTests: XCTestCase {
 
         await wait { !self.viewModel.isPresented }
         XCTAssertEqual(viewModel.availability, .empty)
+    }
+
+    // MARK: - Visible limit
+
+    /// Sends a page to the newest listener and returns once it is applied.
+    private func deliver(_ count: Int, hasMore: Bool) async {
+        let entries = RouteHistoryEntry.stubs(count)
+        let shown = Array(entries.prefix(viewModel.visibleLimit ?? count))
+        store.send(entries, hasMore: hasMore, to: store.listeners.count - 1)
+        await wait { self.viewModel.entries == shown }
+    }
+
+    /// Scrolls to the end and follows with the longer page that was asked for.
+    private func page(to count: Int, hasMore: Bool = true) async {
+        let before = viewModel.streamID
+        viewModel.loadMore()
+        XCTAssertNotEqual(viewModel.streamID, before, "No further page was asked for")
+        await observe()
+        XCTAssertEqual(store.listeners.last?.limit, count)
+        await deliver(count, hasMore: hasMore)
+    }
+
+    private func assertNoFurtherPage(file: StaticString = #filePath, line: UInt = #line) {
+        let before = viewModel.streamID
+        viewModel.loadMore()
+        XCTAssertEqual(viewModel.streamID, before, file: file, line: line)
+    }
+
+    func testFreeLimit_showsTenAndReportsHiddenEntries() async {
+        limits["user-1"] = 10
+        await observe()
+        XCTAssertEqual(store.listeners[0].limit, 10)
+
+        await deliver(10, hasMore: true)
+
+        XCTAssertEqual(viewModel.visibleLimit, 10)
+        XCTAssertEqual(viewModel.entries.count, 10)
+        XCTAssertTrue(viewModel.hasHiddenEntries)
+        XCTAssertEqual(store.deletions, [])
+        XCTAssertEqual(store.deletedUserIDs, [])
+    }
+
+    func testExactlyAsManySavedAsTheLimit_hidesNothing() async {
+        limits["user-1"] = 10
+        await observe()
+
+        await deliver(10, hasMore: false)
+
+        XCTAssertEqual(viewModel.entries.count, 10)
+        XCTAssertFalse(viewModel.hasHiddenEntries)
+    }
+
+    /// A page leaves out documents it cannot read.
+    func testShortPageWithOlderPaths_stillReportsHiddenEntries() async {
+        limits["user-1"] = 10
+        await observe()
+
+        await deliver(9, hasMore: true)
+
+        XCTAssertTrue(viewModel.hasHiddenEntries)
+    }
+
+    func testLoadMore_atTheLimit_doesNotRestart() async {
+        limits["user-1"] = 10
+        await observe()
+        await deliver(10, hasMore: true)
+
+        assertNoFurtherPage()
+
+        XCTAssertEqual(store.listeners.count, 1)
+    }
+
+    func testProLimit_pagesUpToOneHundredAndStops() async {
+        limits["user-1"] = 100
+        await observe()
+        XCTAssertEqual(store.listeners[0].limit, 30)
+        await deliver(30, hasMore: true)
+        XCTAssertFalse(viewModel.hasHiddenEntries, "Not loaded yet is not hidden")
+
+        await page(to: 60)
+        await page(to: 90)
+        XCTAssertFalse(viewModel.hasHiddenEntries)
+        await page(to: 100)
+
+        XCTAssertEqual(viewModel.entries.count, 100)
+        XCTAssertTrue(viewModel.hasHiddenEntries)
+        assertNoFurtherPage()
+    }
+
+    func testProLimit_withExactlyOneHundredSaved_hidesNothing() async {
+        limits["user-1"] = 100
+        await observe()
+        await deliver(30, hasMore: true)
+        await page(to: 60)
+        await page(to: 90)
+
+        await page(to: 100, hasMore: false)
+
+        XCTAssertFalse(viewModel.hasHiddenEntries)
+    }
+
+    func testUpgrade_keepsTheRowsThenLoadsMore() async {
+        limits["user-1"] = 10
+        await observe()
+        await deliver(10, hasMore: true)
+        viewModel.togglePanel()
+        let before = viewModel.streamID
+
+        limits["user-1"] = 100
+
+        XCTAssertNotEqual(viewModel.streamID, before)
+        XCTAssertEqual(viewModel.entries.count, 10)
+        XCTAssertFalse(viewModel.hasHiddenEntries)
+        // The longer page is not there yet, so no other one is asked for.
+        assertNoFurtherPage()
+        await observe()
+        XCTAssertEqual(store.listeners[1].limit, 30)
+        XCTAssertEqual(viewModel.entries.count, 10, "Kept until the longer page arrives")
+
+        await deliver(30, hasMore: true)
+        XCTAssertTrue(viewModel.isPresented)
+        await page(to: 60)
+    }
+
+    func testDowngrade_cutsAtOnceAndKeepsHowFarWasPaged() async {
+        limits["user-1"] = 100
+        await observe()
+        await deliver(30, hasMore: true)
+        await page(to: 60)
+
+        limits["user-1"] = 10
+
+        XCTAssertEqual(viewModel.entries, Array(RouteHistoryEntry.stubs(60).prefix(10)))
+        XCTAssertTrue(viewModel.hasHiddenEntries)
+        assertNoFurtherPage()
+        await observe()
+        XCTAssertEqual(store.listeners.last?.limit, 10)
+        await deliver(10, hasMore: true)
+
+        limits["user-1"] = 100
+        await observe()
+        XCTAssertEqual(store.listeners.last?.limit, 60)
+        XCTAssertEqual(store.deletions, [])
+        XCTAssertEqual(store.deletedUserIDs, [])
+    }
+
+    func testUserSwitch_appliesTheLimitOfTheNewUserAndRestartsPaging() async {
+        limits = ["user-1": 100, "user-2": 10]
+        await observe()
+        await deliver(30, hasMore: true)
+        await page(to: 60)
+
+        userID = "user-2"
+        viewModel.refreshUser()
+
+        XCTAssertEqual(viewModel.visibleLimit, 10)
+        XCTAssertEqual(viewModel.entries, [])
+        XCTAssertFalse(viewModel.hasHiddenEntries)
+        await observe()
+        XCTAssertEqual(store.listeners.last?.userID, "user-2")
+        XCTAssertEqual(store.listeners.last?.limit, 10)
+
+        userID = "user-1"
+        viewModel.refreshUser()
+        await observe()
+        XCTAssertEqual(store.listeners.last?.limit, 30)
+    }
+
+    func testStreamErrorWhilePaging_retriesAndPagesAgain() async {
+        limits["user-1"] = 100
+        await observe()
+        await deliver(30, hasMore: true)
+        viewModel.loadMore()
+        await observe()
+
+        store.failStream(1)
+        await wait { self.viewModel.hasStreamError }
+        XCTAssertEqual(viewModel.entries.count, 30)
+        assertNoFurtherPage()
+
+        viewModel.retry()
+        await observe()
+        XCTAssertEqual(store.listeners.last?.limit, 60)
+        await deliver(60, hasMore: true)
+        XCTAssertFalse(viewModel.hasStreamError)
+        await page(to: 90)
+    }
+
+    func testWithoutALimit_pagesPastOneHundredAndHidesNothing() async {
+        await show(30, hasMore: true)
+
+        for count in [60, 90, 120, 150] {
+            await page(to: count)
+        }
+
+        XCTAssertNil(viewModel.visibleLimit)
+        XCTAssertEqual(viewModel.entries.count, 150)
+        XCTAssertFalse(viewModel.hasHiddenEntries)
     }
 
     // MARK: - Deletion

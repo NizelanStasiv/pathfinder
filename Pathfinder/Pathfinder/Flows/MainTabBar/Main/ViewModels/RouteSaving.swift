@@ -52,17 +52,10 @@ final class RouteSaving {
     private let store: any RouteHistoryStoring
     /// `nil` for a guest. Read at the moment of saving.
     private let currentUserID: () -> String?
-    /// How many paths the user keeps, `nil` to remove none. Asked after a save.
-    private let historyLimit: @MainActor (String) async -> Int?
 
-    init(
-        store: any RouteHistoryStoring,
-        currentUserID: @escaping () -> String?,
-        historyLimit: @escaping @MainActor (String) async -> Int? = { _ in nil }
-    ) {
+    init(store: any RouteHistoryStoring, currentUserID: @escaping () -> String?) {
         self.store = store
         self.currentUserID = currentUserID
-        self.historyLimit = historyLimit
     }
 
     /// A requested route has arrived. The store ignores it while saving is off.
@@ -174,21 +167,8 @@ final class RouteSaving {
                 try await write.confirmation()
             } catch {
                 self?.fail(attempt, with: error)
-                return
             }
-            await self?.trim(after: attempt)
         }
-    }
-
-    /// Outside the save chain and silent: the route is saved either way.
-    private func trim(after attempt: Attempt) async {
-        let userID = attempt.handover.userID
-        guard currentUserID() == userID,
-              let limit = await historyLimit(userID),
-              currentUserID() == userID
-        else { return }
-        // The store logs a failure.
-        try? await store.trim(to: limit, keeping: attempt.handover.path.id, for: userID)
     }
 
     private func fail(_ attempt: Attempt, with error: any Error) {

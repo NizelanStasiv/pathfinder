@@ -34,8 +34,6 @@ struct InertRouteHistoryStore: RouteHistoryStoring {
 
     func usage(for userID: String) async throws -> RouteHistoryUsage { RouteHistoryUsage() }
 
-    func trim(to limit: Int, keeping id: UUID, for userID: String) async throws {}
-
     func delete(id: UUID, for userID: String) async throws {}
 
     func deleteAll(for userID: String) async throws {}

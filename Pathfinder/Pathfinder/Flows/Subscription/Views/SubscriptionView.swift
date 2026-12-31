@@ -61,28 +61,42 @@ struct SubscriptionView: View {
                 AccessibilityNotification.Announcement(String(localized: "Pathfinder Pro is active")).post()
             }
         }
+        .onChange(of: viewModel.endedSubscriptionCount) {
+            AccessibilityNotification.Announcement(String(localized: "Pathfinder Pro has ended")).post()
+        }
     }
 
-    /// The legal links sit at the bottom of the screen. Everything scrolls only
-    /// when it does not fit.
+    /// The legal links sit at the bottom of the screen, with the price and the
+    /// buttons directly above them. The free height goes equally into the two
+    /// gaps above the price, up to their limit, and the rest stays above the
+    /// headline. Everything scrolls only when it does not fit.
     private var content: some View {
         GeometryReader { proxy in
             ScrollView {
-                VStack(spacing: 24) {
+                VStack(spacing: 0) {
                     headline
+                    sectionGap
                     benefits
+                    sectionGap
                     purchaseSection
-                    Spacer(minLength: 0)
                     legalLinks
+                        .padding(.top, 8)
                 }
                 // Keeps the content from stretching across an iPad.
                 .frame(maxWidth: 560)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 16)
-                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .bottom)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
+    }
+
+    /// Stretches with the free height, but not so far that a tall screen pulls
+    /// the sections apart.
+    private var sectionGap: some View {
+        Color.clear
+            .frame(minHeight: 24, maxHeight: 64)
     }
 
     private var headline: some View {
@@ -132,6 +146,13 @@ struct SubscriptionView: View {
                 .accessibilityIdentifier("subscriptionPrice")
             if viewModel.isSubscribed {
                 activeState
+                actionButton(
+                    .endSubscription,
+                    title: String(localized: "Cancel subscription"),
+                    prominence: .secondary,
+                    action: viewModel.requestEndSubscription
+                )
+                .accessibilityIdentifier("subscriptionCancelButton")
             } else {
                 actionButton(
                     .purchase,
@@ -140,14 +161,14 @@ struct SubscriptionView: View {
                     action: viewModel.requestPurchase
                 )
                 .accessibilityIdentifier("subscriptionPurchaseButton")
+                actionButton(
+                    .restore,
+                    title: String(localized: "Restore purchase"),
+                    prominence: .secondary,
+                    action: viewModel.requestRestore
+                )
+                .accessibilityIdentifier("subscriptionRestoreButton")
             }
-            actionButton(
-                .restore,
-                title: String(localized: "Restore purchase"),
-                prominence: .secondary,
-                action: viewModel.requestRestore
-            )
-            .accessibilityIdentifier("subscriptionRestoreButton")
         }
     }
 
@@ -219,6 +240,8 @@ struct SubscriptionView: View {
 
     private var alertTitle: String {
         switch viewModel.prompt {
+        case .confirmation(.endSubscription):
+            String(localized: "Cancel subscription?")
         case .confirmation:
             String(localized: "Test subscription")
         case .notice(let notice):
@@ -242,6 +265,14 @@ struct SubscriptionView: View {
     @ViewBuilder
     private func alertActions(for prompt: SubscriptionPrompt) -> some View {
         switch prompt {
+        case .confirmation(.endSubscription):
+            Button(String(localized: "Cancel subscription"), role: .destructive) {
+                Task {
+                    await viewModel.confirm(.endSubscription)
+                }
+            }
+            // Not "Cancel", which could mean the subscription.
+            Button(String(localized: "Keep Pro"), role: .cancel) {}
         case .confirmation(let action):
             if viewModel.isGuest {
                 Button(String(localized: "Log in or sign up")) {
@@ -263,6 +294,12 @@ struct SubscriptionView: View {
 
     private func alertMessage(for prompt: SubscriptionPrompt) -> String {
         switch prompt {
+        case .confirmation(.endSubscription):
+            String(localized: """
+                This is a test subscription, so there is nothing to refund. Without Pro, your history shows \
+                the newest \(PremiumStatus.freeHistoryLimit) paths, and older ones stay saved but hidden. Public \
+                transport routes cover only \(FreeTransitCity.kyiv.name) and \(FreeTransitCity.newYork.name).
+                """)
         case .confirmation:
             viewModel.isGuest
                 ? String(localized: "This is not a real purchase. No money will be charged, now or monthly. Sign in to continue.")

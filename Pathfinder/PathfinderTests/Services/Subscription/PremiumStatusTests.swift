@@ -27,7 +27,7 @@ final class PremiumStatusTests: XCTestCase {
         _ status: PremiumStatus,
         _ userID: String = "user-1",
         plan: PremiumPlan?,
-        limit: Int?,
+        limit: Int,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
@@ -50,8 +50,8 @@ final class PremiumStatusTests: XCTestCase {
         XCTAssertEqual(PremiumStatus.proHistoryLimit, 100)
     }
 
-    func testUnknownUser_hasNoPlanAndNoLimit() {
-        assert(makeStatus(), plan: nil, limit: nil)
+    func testUnknownUser_hasNoPlanAndTheFreeLimit() {
+        assert(makeStatus(), plan: nil, limit: 10)
     }
 
     func testRefresh_withoutPlan_givesTheFreeLimit() async throws {
@@ -100,7 +100,7 @@ final class PremiumStatusTests: XCTestCase {
         let activation = Task { try await status.activate(.pro, for: "user-1") }
         await fulfillment(of: [reached], timeout: 5)
 
-        assert(status, plan: nil, limit: nil)
+        assert(status, plan: nil, limit: 10)
         store.writeGate.open()
         try await activation.value
         assert(status, plan: .pro, limit: 100)
@@ -113,7 +113,7 @@ final class PremiumStatusTests: XCTestCase {
 
         assert(status, "user-1", plan: .pro, limit: 100)
         assert(status, "user-2", plan: nil, limit: 10)
-        assert(status, "user-3", plan: nil, limit: nil)
+        assert(status, "user-3", plan: nil, limit: 10)
     }
 
     func testStatus_persistsIntoANewInstance() async throws {
@@ -132,7 +132,7 @@ final class PremiumStatusTests: XCTestCase {
         try await status.activate(.pro, for: "user-1")
 
         assert(status, plan: .pro, limit: 100)
-        assert(PremiumStatus(store: store), plan: nil, limit: nil)
+        assert(PremiumStatus(store: store), plan: nil, limit: 10)
     }
 
     func testUserID_isNotStored() async throws {
@@ -147,7 +147,7 @@ final class PremiumStatusTests: XCTestCase {
         let status = makeStatus()
         store.readError = AuthenticationError.network
 
-        let states: [(plan: PremiumPlan?, limit: Int?)] = [(nil, nil), (.pro, 100)]
+        let states: [(plan: PremiumPlan?, limit: Int)] = [(nil, 10), (.pro, 100)]
         for expected in states {
             if expected.plan != nil {
                 try await status.activate(.pro, for: "user-1")
@@ -166,8 +166,8 @@ final class PremiumStatusTests: XCTestCase {
         let status = makeStatus()
         store.writeError = AuthenticationError.network
 
-        for limit in [Int?.none, 10] {
-            if limit != nil {
+        for isAlreadyRead in [false, true] {
+            if isAlreadyRead {
                 try await status.refresh(for: "user-1")
             }
             do {
@@ -176,7 +176,7 @@ final class PremiumStatusTests: XCTestCase {
             } catch {
                 XCTAssertEqual(error as? AuthenticationError, .network)
             }
-            assert(status, plan: nil, limit: limit)
+            assert(status, plan: nil, limit: 10)
         }
     }
 
@@ -192,8 +192,8 @@ final class PremiumStatusTests: XCTestCase {
             XCTAssertEqual(error as? PremiumError, .unrecognizedPlan)
         }
 
-        assert(status, plan: nil, limit: nil)
-        assert(makeStatus(), plan: nil, limit: nil)
+        assert(status, plan: nil, limit: 10)
+        assert(makeStatus(), plan: nil, limit: 10)
     }
 
     private func assertActivationThrowsUnrecognizedPlan(
@@ -218,8 +218,8 @@ final class PremiumStatusTests: XCTestCase {
 
         await assertActivationThrowsUnrecognizedPlan(status)
 
-        assert(status, plan: nil, limit: nil)
-        assert(makeStatus(), plan: nil, limit: nil)
+        assert(status, plan: nil, limit: 10)
+        assert(makeStatus(), plan: nil, limit: 10)
         assert(status, "user-2", plan: nil, limit: 10)
     }
 
@@ -234,17 +234,17 @@ final class PremiumStatusTests: XCTestCase {
         let plan = try await refresh.value
 
         XCTAssertNil(plan)
-        assert(status, plan: nil, limit: nil)
+        assert(status, plan: nil, limit: 10)
     }
 
     /// As after going back to a version of the app that lacks a newer plan.
-    func testUnknownCachedValue_trimsNothing() async throws {
+    func testUnknownCachedValue_countsAsFree() async throws {
         try await makeStatus().activate(.pro, for: "user-1")
         let key = "premium.plans"
         let values = try XCTUnwrap(defaults.dictionary(forKey: key))
         defaults.set(values.mapValues { _ in "gold" }, forKey: key)
 
-        assert(makeStatus(), plan: nil, limit: nil)
+        assert(makeStatus(), plan: nil, limit: 10)
     }
 
     func testStaleRefresh_doesNotUndoAnActivation() async throws {
@@ -281,7 +281,7 @@ final class PremiumStatusTests: XCTestCase {
         let plan = try await refresh.value
 
         XCTAssertNil(plan)
-        assert(status, plan: nil, limit: nil)
+        assert(status, plan: nil, limit: 10)
     }
 
     func testActivationFinishingAfterForget_cachesNothing() async throws {
@@ -295,8 +295,8 @@ final class PremiumStatusTests: XCTestCase {
         store.writeGate.open()
         try await activation.value
 
-        assert(status, plan: nil, limit: nil)
-        assert(makeStatus(), plan: nil, limit: nil)
+        assert(status, plan: nil, limit: 10)
+        assert(makeStatus(), plan: nil, limit: 10)
     }
 
     func testForgetOfAnotherUser_doesNotDropARunningRefresh() async throws {
@@ -318,54 +318,209 @@ final class PremiumStatusTests: XCTestCase {
 
         status.forget(userID: "user-1")
 
-        assert(status, "user-1", plan: nil, limit: nil)
-        assert(makeStatus(), "user-1", plan: nil, limit: nil)
+        assert(status, "user-1", plan: nil, limit: 10)
+        assert(makeStatus(), "user-1", plan: nil, limit: 10)
         assert(makeStatus(), "user-2", plan: .pro, limit: 100)
     }
 
-    // MARK: - Confirmed limit
+    // MARK: - Cancel
 
-    func testConfirmedLimit_cachedPro_needsNoRead() async throws {
+    private func makeSubscribedStatus() async throws -> PremiumStatus {
         let status = makeStatus()
         try await status.activate(.pro, for: "user-1")
-        store.readError = AuthenticationError.network
-
-        let limit = await status.confirmedHistoryLimit(for: "user-1")
-
-        XCTAssertEqual(limit, 100)
-        XCTAssertEqual(store.reads, [])
+        return status
     }
 
-    func testConfirmedLimit_cachedNoneButProOnTheServer_isThePro() async throws {
-        let status = makeStatus()
-        try await status.refresh(for: "user-1")
-        store.plans["user-1"] = .pro
+    /// Starts a write and returns once the store holds it at `gate`.
+    private func held(
+        _ gate: Gate,
+        _ write: @escaping @MainActor () async throws -> Void
+    ) async -> Task<Void, any Error> {
+        let reached = expectation(description: "write running")
+        gate.onReached = { reached.fulfill() }
+        let task = Task { try await write() }
+        await fulfillment(of: [reached], timeout: 5)
+        gate.onReached = nil
+        return task
+    }
 
-        let limit = await status.confirmedHistoryLimit(for: "user-1")
+    func testCancel_isCachedAndSurvivesANewInstance() async throws {
+        let status = try await makeSubscribedStatus()
 
-        XCTAssertEqual(limit, 100)
+        try await status.cancel(for: "user-1")
+
+        XCTAssertEqual(store.removals, ["user-1"])
+        assert(status, plan: nil, limit: 10)
+        assert(makeStatus(), plan: nil, limit: 10)
+    }
+
+    func testCancel_doesNotCacheBeforeTheStoreConfirms() async throws {
+        let status = try await makeSubscribedStatus()
+        let cancel = await held(store.removalGate) { try await status.cancel(for: "user-1") }
+
         assert(status, plan: .pro, limit: 100)
+        store.removalGate.open()
+        try await cancel.value
+        assert(status, plan: nil, limit: 10)
     }
 
-    func testConfirmedLimit_noPlanOnTheServer_isTheFreeOne() async {
-        let status = makeStatus()
+    func testFailedCancel_keepsPro() async throws {
+        let status = try await makeSubscribedStatus()
+        store.removalError = AuthenticationError.network
 
-        let limit = await status.confirmedHistoryLimit(for: "user-1")
+        do {
+            try await status.cancel(for: "user-1")
+            XCTFail("Expected an error")
+        } catch {
+            XCTAssertEqual(error as? AuthenticationError, .network)
+        }
 
-        XCTAssertEqual(limit, 10)
-        XCTAssertEqual(store.reads, ["user-1"])
+        assert(status, plan: .pro, limit: 100)
+        assert(makeStatus(), plan: .pro, limit: 100)
     }
 
-    func testConfirmedLimit_whenTheServerCannotBeRead_isNilDespiteACachedNone() async throws {
+    func testCancelMeetingAnUnrecognizedPlan_makesTheStatusUnknownAndThrows() async throws {
+        let status = try await makeSubscribedStatus()
+        store.removalError = PremiumError.unrecognizedPlan
+
+        do {
+            try await status.cancel(for: "user-1")
+            XCTFail("Expected an error")
+        } catch {
+            XCTAssertEqual(error as? PremiumError, .unrecognizedPlan)
+        }
+
+        assert(status, plan: nil, limit: 10)
+        // Unknown has no entry, unlike a known "none".
+        XCTAssertEqual(defaults.dictionary(forKey: "premium.plans")?.count, 0)
+    }
+
+    func testRefreshStartedBeforeCancel_doesNotBringProBack() async throws {
+        store.plans["user-1"] = .pro
+        let status = try await makeSubscribedStatus()
+        let refresh = await heldRefresh(of: status)
+
+        try await status.cancel(for: "user-1")
+        store.readGate.open()
+        _ = try await refresh.value
+
+        assert(status, plan: nil, limit: 10)
+    }
+
+    func testRefreshStartedDuringCancel_doesNotBringProBack() async throws {
+        store.plans["user-1"] = .pro
+        let status = try await makeSubscribedStatus()
+        let cancel = await held(store.removalGate) { try await status.cancel(for: "user-1") }
+        // Reads Pro, as the removal has not happened yet.
+        let refresh = await heldRefresh(of: status)
+
+        store.removalGate.open()
+        try await cancel.value
+        store.readGate.open()
+        _ = try await refresh.value
+
+        assert(status, plan: nil, limit: 10)
+    }
+
+    func testCancelFinishingAfterForget_cachesNothing() async throws {
+        let status = try await makeSubscribedStatus()
+        let cancel = await held(store.removalGate) { try await status.cancel(for: "user-1") }
+
+        status.forget(userID: "user-1")
+        store.removalGate.open()
+        try await cancel.value
+
+        XCTAssertEqual(defaults.dictionary(forKey: "premium.plans")?.count, 0)
+        assert(status, plan: nil, limit: 10)
+    }
+
+    func testCancel_leavesOtherUsersAlone() async throws {
+        let status = try await makeSubscribedStatus()
+        try await status.activate(.pro, for: "user-2")
+
+        try await status.cancel(for: "user-1")
+
+        assert(status, "user-2", plan: .pro, limit: 100)
+        assert(makeStatus(), "user-2", plan: .pro, limit: 100)
+        XCTAssertEqual(store.plans, ["user-2": .pro])
+    }
+
+    /// Holds both writes, lets them finish in the given order and returns the
+    /// status they leave. The later one fails when `laterFails`.
+    private func overlap(
+        cancelStartsLast: Bool,
+        laterFinishesFirst: Bool,
+        laterFails: Bool = false
+    ) async throws -> PremiumStatus {
+        store = FakePremiumStore()
+        defaults.removePersistentDomain(forName: suite)
         let status = makeStatus()
-        try await status.refresh(for: "user-1")
+        // The status before both writes is what neither of them leads to by itself.
+        if laterFails {
+            if cancelStartsLast {
+                try await status.refresh(for: "user-1")
+            } else {
+                try await status.activate(.pro, for: "user-1")
+            }
+        }
+        let activationGate = store.writeGate
+        let cancelGate = store.removalGate
+        let activate: @MainActor () async throws -> Void = { try await status.activate(.pro, for: "user-1") }
+        let cancel: @MainActor () async throws -> Void = { try await status.cancel(for: "user-1") }
+        let firstGate = cancelStartsLast ? activationGate : cancelGate
+        let laterGate = cancelStartsLast ? cancelGate : activationGate
+        let first = await held(firstGate, cancelStartsLast ? activate : cancel)
+        let later = await held(laterGate, cancelStartsLast ? cancel : activate)
+        if laterFails {
+            if cancelStartsLast {
+                store.removalError = AuthenticationError.network
+            } else {
+                store.writeError = AuthenticationError.network
+            }
+        }
 
-        for error in [AuthenticationError.network as any Error, PremiumError.unrecognizedPlan] {
-            store.readError = error
+        let order = laterFinishesFirst
+            ? [(laterGate, later), (firstGate, first)]
+            : [(firstGate, first), (laterGate, later)]
+        for (gate, task) in order {
+            gate.open()
+            _ = await task.result
+        }
+        return status
+    }
 
-            let limit = await status.confirmedHistoryLimit(for: "user-1")
+    func testOverlappingWrites_theOneStartedLastWins() async throws {
+        for cancelStartsLast in [true, false] {
+            for laterFinishesFirst in [true, false] {
+                let status = try await overlap(
+                    cancelStartsLast: cancelStartsLast, laterFinishesFirst: laterFinishesFirst
+                )
 
-            XCTAssertNil(limit, "\(error)")
+                let expected: PremiumPlan? = cancelStartsLast ? nil : .pro
+                XCTAssertEqual(
+                    status.plan(for: "user-1"), expected,
+                    "cancel last: \(cancelStartsLast), later first: \(laterFinishesFirst)"
+                )
+                XCTAssertEqual(makeStatus().plan(for: "user-1"), expected)
+            }
+        }
+    }
+
+    func testOverlappingWrites_whenTheLaterFails_theEarlierApplies() async throws {
+        for cancelStartsLast in [true, false] {
+            for laterFinishesFirst in [true, false] {
+                // Starts from the opposite of what the earlier write leads to.
+                let status = try await overlap(
+                    cancelStartsLast: cancelStartsLast,
+                    laterFinishesFirst: laterFinishesFirst,
+                    laterFails: true
+                )
+
+                XCTAssertEqual(
+                    status.plan(for: "user-1"), cancelStartsLast ? .pro : nil,
+                    "cancel last: \(cancelStartsLast), later first: \(laterFinishesFirst)"
+                )
+            }
         }
     }
 

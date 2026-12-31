@@ -49,9 +49,46 @@ final class SubscriptionViewTests: XCTestCase {
 
         hosted.scrollToBottom()
 
-        await assertShows(["is active", "Restore purchase"], in: hosted)
+        await assertShows(["is active", "Cancel subscription"], in: hosted)
         XCTAssertFalse(text(of: hosted).contains("Subscribe"), hosted.recognizedText())
+        XCTAssertFalse(text(of: hosted).contains("Restore purchase"), hosted.recognizedText())
         attach(hosted, "subscription-active")
+    }
+
+    func testButtons_swapWhenTheSubscriptionStartsAndEnds() async throws {
+        let premium = PremiumStatus(store: FakePremiumStore())
+        let hosted = try host(makeViewModel(premium: premium))
+        await assertShows(["Pathfinder Pro"], in: hosted)
+        hosted.scrollToBottom()
+        await assertShows(["Subscribe", "Restore purchase"], in: hosted)
+        XCTAssertFalse(text(of: hosted).contains("Cancel subscription"), hosted.recognizedText())
+
+        try await premium.activate(.pro, for: user.id)
+
+        await assertShows(["is active", "Cancel subscription"], in: hosted)
+        XCTAssertFalse(text(of: hosted).contains("Restore purchase"), hosted.recognizedText())
+
+        try await premium.cancel(for: user.id)
+
+        await assertShows(["Subscribe", "Restore purchase"], in: hosted)
+        XCTAssertFalse(text(of: hosted).contains("Cancel subscription"), hosted.recognizedText())
+        XCTAssertFalse(text(of: hosted).contains("is active"), hosted.recognizedText())
+    }
+
+    func testCancelConfirmation_saysWhatIsLost() async throws {
+        let premium = PremiumStatus(store: FakePremiumStore())
+        try await premium.activate(.pro, for: user.id)
+        let viewModel = makeViewModel(premium: premium)
+        let hosted = try host(viewModel)
+        await assertShows(["Pathfinder Pro"], in: hosted)
+
+        viewModel.requestEndSubscription()
+
+        await assertShows(
+            ["Cancel subscription?", "nothing to refund", "newest 10 paths", "stay saved but hidden", "Keep Pro"],
+            in: hosted
+        )
+        attach(hosted, "subscription-cancel-confirmation")
     }
 
     func testPurchaseConfirmation_saysThatNothingIsCharged() async throws {
@@ -63,6 +100,7 @@ final class SubscriptionViewTests: XCTestCase {
             switch action {
             case .purchase: viewModel.requestPurchase()
             case .restore: viewModel.requestRestore()
+            case .endSubscription: XCTFail("Has its own test")
             }
 
             await assertShows(["not a real purchase", "No money will be charged, now or monthly", "Continue", "Cancel"], in: hosted)

@@ -600,8 +600,12 @@ final class AccountViewModelPremiumTests: XCTestCase {
         premium = PremiumStatus(store: store)
     }
 
-    private func makeViewModel(history: FakeRouteHistoryStore = FakeRouteHistoryStore()) -> AccountViewModel {
-        AccountViewModel(authenticationService: service, routeHistoryStore: history, premiumStatus: premium)
+    private func makeViewModel(history: FakeRouteHistoryStore? = nil) -> AccountViewModel {
+        AccountViewModel(
+            authenticationService: service,
+            routeHistoryStore: history ?? FakeRouteHistoryStore(),
+            premiumStatus: premium
+        )
     }
 
     func testGuest_isNotSubscribed() async throws {
@@ -643,7 +647,7 @@ final class AccountViewModelPremiumTests: XCTestCase {
         XCTAssertTrue(deleted)
         XCTAssertEqual(history.clearedUserIDs, ["user-1"])
         XCTAssertNil(premium.plan(for: "user-1"))
-        XCTAssertNil(premium.historyLimit(for: "user-1"))
+        XCTAssertEqual(premium.historyLimit(for: "user-1"), PremiumStatus.freeHistoryLimit)
         XCTAssertEqual(premium.plan(for: "user-2"), .pro)
         XCTAssertFalse(viewModel.isSubscribed)
     }

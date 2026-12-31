@@ -52,6 +52,14 @@ final class UserDocumentTests: XCTestCase {
         XCTAssertTrue(fields["lastActiveAt"] is FieldValue)
     }
 
+    func testPremiumRemovalFields_deleteThePlanAndSetTheRequiredDate() {
+        let fields = UserDocument.premiumRemovalFields()
+
+        XCTAssertEqual(Set(fields.keys), ["premium", "lastActiveAt"])
+        XCTAssertTrue(fields["premium"] is FieldValue)
+        XCTAssertTrue(fields["lastActiveAt"] is FieldValue)
+    }
+
     func testSignInAndActivityFields_neverOverwriteThePlan() {
         XCTAssertNil(UserDocument.signInFields(for: .stub(), provider: .google)[UserDocument.premiumField])
         XCTAssertNil(UserDocument.activityFields(for: .stub(), provider: .google)[UserDocument.premiumField])

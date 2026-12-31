@@ -416,126 +416,19 @@ final class RouteSavingTests: XCTestCase {
         XCTAssertEqual(store.saves.map(\.id), [firstID, firstID])
     }
 
-    // MARK: - Trimming
+    // MARK: - History limit
 
-    private var asked: [String] = []
-
-    private func useLimit(_ limit: Int?, onAsk: @escaping () -> Void = {}) {
-        saving = RouteSaving(
-            store: store,
-            currentUserID: { [unowned self] in self.userID },
-            historyLimit: { [unowned self] userID in
-                self.asked.append(userID)
-                onAsk()
-                return limit
-            }
-        )
-    }
-
-    func testTrim_runsOnceAfterTheServerConfirmedTheSave() async {
-        useLimit(10)
+    func testSavingFarAboveTheVisibleLimit_deletesNothing() async {
         turnOn()
-        store.holdsConfirmations = true
-        show()
-        await finished(1)
-        XCTAssertEqual(asked, [], "Not before the answer")
-        XCTAssertEqual(store.trims, [])
 
-        await answer(0)
-        saving.refresh()
+        for index in 1...(PremiumStatus.freeHistoryLimit + 5) {
+            show(TimeInterval(index), id: UUID())
+            await finished(index)
+        }
         await settle()
 
-        XCTAssertEqual(asked, ["user-1"])
-        XCTAssertEqual(store.trims, [.init(limit: 10, id: firstID, userID: "user-1")])
-    }
-
-    func testTrim_neverAfterARejectedSave() async {
-        useLimit(10)
-        turnOn()
-        store.holdsConfirmations = true
-        show()
-
-        await answer(0, with: RouteHistoryError.failed)
-
-        XCTAssertTrue(saving.hasFailed)
-        XCTAssertEqual(asked, [])
-        XCTAssertEqual(store.trims, [])
-    }
-
-    func testTrim_neverAfterASkippedOrFailedSave() async {
-        useLimit(10)
-        show()
-        await finished(1)
-
-        turnOn()
-        store.saveError = RouteHistoryError.failed
-        show(90, id: secondID)
-        await finished(2)
-
-        XCTAssertEqual(asked, [])
-        XCTAssertEqual(store.trims, [])
-    }
-
-    func testTrim_withoutALimit_removesNothing() async {
-        useLimit(nil)
-        turnOn()
-        show()
-        await finished(1)
-        await wait { self.asked == ["user-1"] }
-        await settle()
-
-        XCTAssertEqual(store.trims, [])
-    }
-
-    func testTrim_isSkippedWhenTheUserChangedBeforeTheAnswer() async {
-        useLimit(10)
-        turnOn()
-        store.holdsConfirmations = true
-        show()
-        await finished(1)
-        userID = "user-2"
-
-        await answer(0)
-
-        XCTAssertEqual(asked, [])
-        XCTAssertEqual(store.trims, [])
-    }
-
-    func testTrim_isSkippedWhenTheUserChangedWhileTheLimitWasRead() async {
-        useLimit(10, onAsk: { [unowned self] in self.userID = nil })
-        turnOn()
-        show()
-        await finished(1)
-        await wait { self.asked == ["user-1"] }
-        await settle()
-
-        XCTAssertEqual(store.trims, [])
-    }
-
-    func testTrimFailure_isNotShownAsASaveFailure() async {
-        useLimit(10)
-        turnOn()
-        store.trimError = RouteHistoryError.offline
-        show()
-        await wait { self.store.trims.count == 1 }
-        await settle()
-
-        XCTAssertFalse(saving.hasFailed)
-    }
-
-    func testSlowTrim_doesNotDelayTheNextSave() async {
-        useLimit(10)
-        turnOn()
-        let reached = expectation(description: "trim running")
-        store.trimGate.onReached = { reached.fulfill() }
-        show(1)
-        await fulfillment(of: [reached], timeout: 5)
-        store.trimGate.onReached = nil
-
-        show(2, id: secondID)
-        await finished(2)
-
-        XCTAssertEqual(store.saves.map(\.id), [firstID, secondID])
-        store.trimGate.open()
+        XCTAssertEqual(store.saves.count, 15)
+        XCTAssertEqual(store.deletions, [])
+        XCTAssertEqual(store.deletedUserIDs, [])
     }
 }

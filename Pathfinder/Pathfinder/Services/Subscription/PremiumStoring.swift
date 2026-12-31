@@ -14,4 +14,7 @@ protocol PremiumStoring {
     /// Returns only after the server confirmed the write. Throws
     /// `PremiumError.unrecognizedPlan` instead of replacing an unknown value.
     func setPremiumPlan(_ plan: PremiumPlan, for userID: String) async throws
+    /// Returns only after the server confirmed that no plan is stored. Throws
+    /// `PremiumError.unrecognizedPlan` instead of removing an unknown value.
+    func removePremiumPlan(for userID: String) async throws
 }

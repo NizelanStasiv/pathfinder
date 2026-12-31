@@ -11,6 +11,8 @@ import Foundation
 nonisolated enum SubscriptionAction: Equatable {
     case purchase
     case restore
+    /// Cancels the subscription. Not to be confused with dismissing an alert.
+    case endSubscription
 }
 
 /// The result of an action that has to be told to the user.
@@ -36,6 +38,8 @@ nonisolated enum SubscriptionNotice: Equatable {
             String(localized: "Couldn't complete purchase")
         case .failed(.restore, _):
             String(localized: "Couldn't restore purchase")
+        case .failed(.endSubscription, _):
+            String(localized: "Couldn't cancel subscription")
         }
     }
 

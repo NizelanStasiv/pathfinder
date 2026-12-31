@@ -46,8 +46,10 @@ final class HistoryUITests: XCTestCase {
         XCTAssertGreaterThan(rows.count, 0)
         attachScreenshot("history-open")
 
-        // The last of the 15 entries is below the panel until it is scrolled to.
-        let last = rows.element(boundBy: 14)
+        // Without Pro, 10 of the 15 are shown. The last is below the panel until
+        // it is scrolled to.
+        XCTAssertEqual(rows.count, 10)
+        let last = rows.element(boundBy: 9)
         XCTAssertTrue(last.exists)
         XCTAssertFalse(last.isHittable)
         for _ in 0..<8 where !last.isHittable {
@@ -71,12 +73,127 @@ final class HistoryUITests: XCTestCase {
     }
 
     @MainActor
+    func testHiddenPaths_appearAfterSubscribingFromTheFooter() throws {
+        let app = launchSignedIn()
+        let list = openHistory(app)
+        let rows = app.buttons.matching(identifier: "historyRow")
+        XCTAssertTrue(waitForCount(10, of: rows), "\(rows.count)")
+        let message = app.staticTexts["historyHiddenMessage"]
+        XCTAssertTrue(message.exists, app.debugDescription)
+        XCTAssertEqual(message.label, "Older paths are hidden. Pathfinder Pro shows up to 100.")
+        let offer = app.buttons["historyProButton"]
+        XCTAssertTrue(offer.exists)
+        for _ in 0..<8 where !offer.isHittable {
+            list.swipeUp()
+        }
+        attachScreenshot("history-hidden-footer")
+
+        offer.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["subscriptionScreen"].waitForExistence(timeout: 10))
+        let subscribe = app.buttons["subscriptionPurchaseButton"]
+        XCTAssertTrue(subscribe.waitForExistence(timeout: 10))
+        for _ in 0..<3 where !subscribe.isHittable {
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        subscribe.tap()
+        let alert = app.alerts["Test subscription"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        alert.buttons["Continue"].tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["subscriptionActiveState"].waitForExistence(timeout: 10),
+            app.debugDescription
+        )
+        app.buttons["subscriptionCloseButton"].tap()
+        XCTAssertTrue(subscribe.waitForNonExistence(timeout: 10))
+
+        XCTAssertTrue(waitUntilEnabled(app.buttons["historyPicker"]))
+        openHistory(app)
+        XCTAssertTrue(waitForCount(15, of: rows), "\(rows.count)")
+        XCTAssertFalse(message.exists)
+        XCTAssertFalse(offer.exists)
+        attachScreenshot("history-after-subscribing")
+    }
+
+    @MainActor
+    func testCancellingTheSubscription_hidesTheOlderPathsAgain() throws {
+        let app = launchSignedIn()
+        openSubscriptionFromAccount(app)
+        let subscribe = app.buttons["subscriptionPurchaseButton"]
+        let restore = app.buttons["subscriptionRestoreButton"]
+        let cancel = app.buttons["subscriptionCancelButton"]
+        let active = app.descendants(matching: .any)["subscriptionActiveState"]
+        XCTAssertTrue(subscribe.waitForExistence(timeout: 10))
+        XCTAssertTrue(restore.exists)
+        XCTAssertFalse(cancel.exists)
+        subscribe.tap()
+        let purchase = app.alerts["Test subscription"]
+        XCTAssertTrue(purchase.waitForExistence(timeout: 10))
+        purchase.buttons["Continue"].tap()
+        XCTAssertTrue(active.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        XCTAssertFalse(restore.exists)
+
+        // Pro shows all 15 sample paths.
+        app.buttons["subscriptionCloseButton"].tap()
+        app.tabBars.buttons["Main"].tap()
+        openHistory(app)
+        let rows = app.buttons.matching(identifier: "historyRow")
+        XCTAssertTrue(waitForCount(15, of: rows), "\(rows.count)")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)).tap()
+        XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 10))
+
+        openSubscriptionFromAccount(app)
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        let alert = app.alerts["Cancel subscription?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        attachScreenshot("subscription-cancel-alert")
+        alert.buttons["Keep Pro"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(active.exists)
+        XCTAssertTrue(cancel.exists)
+        XCTAssertFalse(subscribe.exists)
+
+        cancel.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        alert.buttons["Cancel subscription"].tap()
+        XCTAssertTrue(subscribe.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(restore.exists)
+        XCTAssertFalse(cancel.exists)
+        XCTAssertFalse(active.exists)
+        attachScreenshot("subscription-cancelled")
+
+        app.buttons["subscriptionCloseButton"].tap()
+        XCTAssertTrue(subscribe.waitForNonExistence(timeout: 10))
+        app.tabBars.buttons["Main"].tap()
+        openHistory(app)
+        XCTAssertTrue(waitForCount(10, of: rows), "\(rows.count)")
+        XCTAssertTrue(app.staticTexts["historyHiddenMessage"].exists)
+        XCTAssertTrue(app.buttons["historyProButton"].exists)
+    }
+
+    @MainActor
+    private func openSubscriptionFromAccount(_ app: XCUIApplication) {
+        app.tabBars.buttons["Account"].tap()
+        let card = app.buttons["accountPremiumCard"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        for _ in 0..<3 where !card.isHittable {
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        card.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["subscriptionScreen"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
     func testDeletion_cancelConfirmAndDontAskAgain() throws {
         let app = launchSignedIn()
         openHistory(app)
         let rows = app.buttons.matching(identifier: "historyRow")
         let popup = app.descendants(matching: .any)["historyDeletePopup"]
         let first = rows.element(boundBy: 0).label
+        let second = rows.element(boundBy: 1).label
+        let third = rows.element(boundBy: 2).label
 
         swipeDelete(app)
         XCTAssertTrue(popup.waitForExistence(timeout: 10))
@@ -85,7 +202,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["historyDeleteCancel"].waitForNonExistence(timeout: 10))
         XCTAssertTrue(rows.element(boundBy: 0).waitForExistence(timeout: 10))
         XCTAssertEqual(rows.element(boundBy: 0).label, first)
-        XCTAssertEqual(rows.count, 15)
+        XCTAssertEqual(rows.count, 10)
 
         swipeDelete(app)
         XCTAssertTrue(popup.waitForExistence(timeout: 10))
@@ -95,11 +212,13 @@ final class HistoryUITests: XCTestCase {
         XCTAssertEqual(checkbox.value as? String, "1")
         app.buttons["historyDeleteConfirm"].tap()
         XCTAssertTrue(app.buttons["historyDeleteConfirm"].waitForNonExistence(timeout: 10))
-        XCTAssertTrue(waitForCount(14, of: rows), "\(rows.count)")
-        XCTAssertNotEqual(rows.element(boundBy: 0).label, first)
+        // A hidden path takes the free place, so 10 rows stay.
+        XCTAssertTrue(waitForLabel(second, of: rows.element(boundBy: 0)), rows.element(boundBy: 0).label)
+        XCTAssertTrue(waitForCount(10, of: rows), "\(rows.count)")
 
         swipeDelete(app)
-        XCTAssertTrue(waitForCount(13, of: rows), "\(rows.count)")
+        XCTAssertTrue(waitForLabel(third, of: rows.element(boundBy: 0)), rows.element(boundBy: 0).label)
+        XCTAssertTrue(waitForCount(10, of: rows), "\(rows.count)")
         XCTAssertFalse(app.buttons["historyDeleteConfirm"].exists)
     }
 
@@ -348,6 +467,14 @@ final class HistoryUITests: XCTestCase {
     private func waitForCount(_ count: Int, of query: XCUIElementQuery) -> Bool {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "count == %d", count), object: query
+        )
+        return XCTWaiter.wait(for: [expectation], timeout: 10) == .completed
+    }
+
+    @MainActor
+    private func waitForLabel(_ label: String, of element: XCUIElement) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", label), object: element
         )
         return XCTWaiter.wait(for: [expectation], timeout: 10) == .completed
     }

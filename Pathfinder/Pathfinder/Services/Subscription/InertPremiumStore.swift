@@ -10,4 +10,6 @@ struct InertPremiumStore: PremiumStoring {
     func premiumPlan(for userID: String) async throws -> PremiumPlan? { nil }
 
     func setPremiumPlan(_ plan: PremiumPlan, for userID: String) async throws {}
+
+    func removePremiumPlan(for userID: String) async throws {}
 }

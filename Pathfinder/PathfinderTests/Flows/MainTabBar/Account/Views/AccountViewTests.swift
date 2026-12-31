@@ -167,7 +167,8 @@ final class AccountViewTests: XCTestCase {
 
         let shown = await hosted.waitUntil {
             let text = self.joinedText(hosted)
-            return text.contains("only the newest 10") && text.contains("100 with Pro")
+            return text.contains("the newest 10 are shown") && text.contains("100 with Pro")
+                && text.contains("saved but hidden")
         }
 
         XCTAssertTrue(shown, hosted.recognizedText())

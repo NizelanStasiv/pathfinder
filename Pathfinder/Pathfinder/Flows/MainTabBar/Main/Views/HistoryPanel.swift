@@ -17,6 +17,9 @@ struct HistoryPanel: View {
     let onDelete: (RouteHistoryEntry) -> Void
     let onReachEnd: () -> Void
     let onRetry: () -> Void
+    /// The visible limit that hides older paths, `nil` while none are hidden.
+    var hiddenBeyond: Int?
+    var onShowSubscription: () -> Void = {}
 
     @State private var errorHeight: CGFloat = 0
 
@@ -44,6 +47,10 @@ struct HistoryPanel: View {
                         Divider()
                     }
                     row(entry)
+                }
+                if let hiddenBeyond {
+                    Divider()
+                    hiddenFooter(limit: hiddenBeyond)
                 }
             }
         }
@@ -92,6 +99,32 @@ struct HistoryPanel: View {
                 onReachEnd()
             }
         }
+    }
+
+    /// Pro is offered only where it would show more.
+    private func hiddenFooter(limit: Int) -> some View {
+        let offersPro = limit < PremiumStatus.proHistoryLimit
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(offersPro
+                ? String(localized: "Older paths are hidden. Pathfinder Pro shows up to \(PremiumStatus.proHistoryLimit).")
+                : String(localized: "Only the newest \(limit) paths are shown."))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("historyHiddenMessage")
+            if offersPro {
+                Button(action: onShowSubscription) {
+                    Text(String(localized: "See Pathfinder Pro"))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 30)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("historyProButton")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func details(of route: TravelRoute) -> String {

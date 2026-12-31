@@ -58,7 +58,6 @@ struct MainTabBarView: View {
                 viewModel: MainViewModel(
                     services: mainScreenServices,
                     currentUserID: { [authenticationService] in authenticationService.currentUser?.id },
-                    historyLimit: { [premiumStatus] in await premiumStatus.confirmedHistoryLimit(for: $0) },
                     hasWorldwideTransit: { [authenticationService, premiumStatus] in
                         // A guest and a user of an unknown plan count as free.
                         guard let userID = authenticationService.currentUser?.id else { return false }
@@ -69,7 +68,8 @@ struct MainTabBarView: View {
                 historyViewModel: RouteHistoryViewModel(
                     store: mainScreenServices.routeHistoryStore,
                     currentUserID: { [authenticationService] in authenticationService.currentUser?.id },
-                    preferences: mainScreenServices.routeHistoryPreferences
+                    preferences: mainScreenServices.routeHistoryPreferences,
+                    visibleLimit: { [premiumStatus] in premiumStatus.historyLimit(for: $0) }
                 ),
                 makeSubscriptionViewModel: { [authenticationService, premiumStatus] in
                     SubscriptionViewModel(

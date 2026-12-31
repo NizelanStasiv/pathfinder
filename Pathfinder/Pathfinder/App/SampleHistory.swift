@@ -57,7 +57,7 @@ final class SampleAuthenticationService: AuthenticationServicing {
     func handle(_ url: URL) -> Bool { false }
 }
 
-/// Remembers the plans, so that the subscription can be bought and restored by hand.
+/// Remembers the plans, so that the subscription can be bought, restored and cancelled by hand.
 final class SamplePremiumStore: PremiumStoring {
     private var plans: [String: PremiumPlan] = [:]
 
@@ -65,6 +65,10 @@ final class SamplePremiumStore: PremiumStoring {
 
     func setPremiumPlan(_ plan: PremiumPlan, for userID: String) async throws {
         plans[userID] = plan
+    }
+
+    func removePremiumPlan(for userID: String) async throws {
+        plans[userID] = nil
     }
 }
 
@@ -145,16 +149,6 @@ final class SampleRouteHistoryStore: RouteHistoryStoring {
 
     func usage(for userID: String) async throws -> RouteHistoryUsage {
         RouteHistoryUsage(count: saved.count, sizeInBytes: Int64(saved.count) * 18_400)
-    }
-
-    func trim(to limit: Int, keeping id: UUID, for userID: String) async throws {
-        guard limit > 0, choice == true, saved.contains(where: { $0.id == id }) else { return }
-        // Newest first, so the oldest are at the end.
-        let doomed = saved.reversed().filter { $0.id != id }.prefix(max(saved.count - limit, 0))
-        guard !doomed.isEmpty else { return }
-        let ids = Set(doomed.map(\.id))
-        saved.removeAll { ids.contains($0.id) }
-        publish()
     }
 
     func delete(id: UUID, for userID: String) async throws {

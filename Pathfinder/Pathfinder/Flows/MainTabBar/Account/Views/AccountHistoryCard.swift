@@ -76,9 +76,9 @@ struct AccountHistoryCard: View {
     private var caption: String {
         isAvailable
             ? String(localized: """
-                Paths are saved in your account in the cloud. Without Pro, only the newest \
-                \(PremiumStatus.freeHistoryLimit) are kept (\(PremiumStatus.proHistoryLimit) with Pro). \
-                The oldest are removed.
+                Paths are saved in your account in the cloud. Without Pro, the newest \
+                \(PremiumStatus.freeHistoryLimit) are shown (\(PremiumStatus.proHistoryLimit) with Pro). \
+                Older ones stay saved but hidden, and deleting saved paths removes them too.
                 """)
             : String(localized: "Sign in to save your path history.")
     }

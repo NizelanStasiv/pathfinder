@@ -5,6 +5,7 @@
 //  Created by MacZone on 30.12.2026.
 //
 
+import Foundation
 import Observation
 
 @Observable
@@ -14,6 +15,9 @@ final class SubscriptionViewModel {
     private(set) var prompt: SubscriptionPrompt?
     /// `nil` while nothing is running.
     private(set) var workingAction: SubscriptionAction?
+    /// How often this screen has ended a plan. Unlike `isSubscribed`, it does not
+    /// change with the user or with an unknown plan.
+    private(set) var endedSubscriptionCount = 0
     /// `nil` for a guest.
     private var userID: String?
 
@@ -78,6 +82,11 @@ final class SubscriptionViewModel {
         request(.restore)
     }
 
+    /// Does nothing unless subscribed.
+    func requestEndSubscription() {
+        request(.endSubscription)
+    }
+
     /// Runs the confirmed action. Does nothing for a guest, or while another
     /// action is running.
     ///
@@ -99,6 +108,12 @@ final class SubscriptionViewModel {
             case .restore:
                 let plan = try await premiumStatus.refresh(for: userID)
                 prompt = .notice(plan == nil ? .nothingToRestore : .restored)
+            case .endSubscription:
+                // The screen itself shows the result.
+                try await premiumStatus.cancel(for: userID)
+                if !isSubscribed {
+                    endedSubscriptionCount += 1
+                }
             }
         } catch {
             // The store logs it.
@@ -115,6 +130,7 @@ final class SubscriptionViewModel {
         userID = authenticationService.currentUser?.id
         // A subscriber has nothing to buy.
         guard action != .purchase || !isSubscribed else { return }
+        guard action != .endSubscription || isSubscribed else { return }
         prompt = .confirmation(action)
     }
 

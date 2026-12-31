@@ -12,13 +12,13 @@ import Observation
 /// The last known plan of each user, cached so that it is there offline.
 ///
 /// A user's plan is unknown (never read, or not recognised), known to be none,
-/// or a known plan. `plan(for:)` is `nil` for the first two; `historyLimit(for:)`
-/// tells them apart.
+/// or a known plan. The cache keeps the first two apart; `plan(for:)` is `nil`
+/// for both.
 @Observable
 final class PremiumStatus {
-    /// Saved paths kept without a plan.
+    /// Saved paths shown without a plan.
     nonisolated static let freeHistoryLimit = 10
-    /// Saved paths kept with `PremiumPlan.pro`.
+    /// Saved paths shown with `PremiumPlan.pro`.
     nonisolated static let proHistoryLimit = 100
 
     private static let key = "premium.plans"
@@ -30,8 +30,13 @@ final class PremiumStatus {
 
     /// Raised when a read that is still running must not be applied any more.
     @ObservationIgnored private var revisions: [String: Int] = [:]
-    /// Raised by `forget`, so that a running activation caches nothing.
+    /// Raised by `forget`, so that a running activation or cancellation caches nothing.
     @ObservationIgnored private var removals: [String: Int] = [:]
+
+    /// Numbers the activations and cancellations as they start.
+    @ObservationIgnored private var startedWrites: [String: Int] = [:]
+    /// The number of the newest one that changed the status.
+    @ObservationIgnored private var appliedWrites: [String: Int] = [:]
 
     private let store: any PremiumStoring
     private let defaults: UserDefaults?
@@ -47,35 +52,10 @@ final class PremiumStatus {
         values[Self.hash(of: userID)].flatMap(PremiumPlan.init(rawValue:))
     }
 
-    /// How many saved paths to keep. `nil` while the plan is unknown: nothing is
-    /// trimmed then, so that a subscriber never loses paths. From the cache: ask
-    /// `confirmedHistoryLimit(for:)` before deleting anything.
-    func historyLimit(for userID: String) -> Int? {
-        guard let value = values[Self.hash(of: userID)] else { return nil }
-        if value == Self.noPlan {
-            return Self.freeHistoryLimit
-        }
-        switch PremiumPlan(rawValue: value) {
-        case .pro: return Self.proHistoryLimit
-        case nil: return nil
-        }
-    }
-
-    /// The limit to delete paths by: the server is asked now, so that a cached
-    /// "none" never costs the paths of a plan bought on another device. `nil`,
-    /// and so nothing to remove, if it cannot be read. A cached Pro is not
-    /// checked, as no plan keeps more.
-    func confirmedHistoryLimit(for userID: String) async -> Int? {
-        if plan(for: userID) == .pro {
-            return Self.proHistoryLimit
-        }
-        do {
-            try await refresh(for: userID)
-        } catch {
-            // The store logs it.
-            return nil
-        }
-        return historyLimit(for: userID)
+    /// How many of the newest saved paths are shown. Older ones stay stored and
+    /// show again with a higher limit. An unknown plan counts as free.
+    func historyLimit(for userID: String) -> Int {
+        plan(for: userID) == .pro ? Self.proHistoryLimit : Self.freeHistoryLimit
     }
 
     /// Reads the server. A failure leaves the status as it was, except that an
@@ -86,7 +66,7 @@ final class PremiumStatus {
         let revision = revisions[key, default: 0]
         do {
             let plan = try await store.premiumPlan(for: userID)
-            // An activation or `forget` since the start is newer than this answer.
+            // A write or `forget` since the start is newer than this answer.
             if revision == revisions[key, default: 0] {
                 set(plan?.rawValue ?? Self.noPlan, forKey: key)
             }
@@ -102,18 +82,41 @@ final class PremiumStatus {
     /// Changes the status only after the server confirmed the write, except that
     /// an unrecognised stored plan makes it unknown.
     func activate(_ plan: PremiumPlan, for userID: String) async throws {
+        try await write(plan.rawValue, for: userID) { [store] in
+            try await store.setPremiumPlan(plan, for: userID)
+        }
+    }
+
+    /// Ends the plan: the user is free again. Changes the status as
+    /// `activate(_:for:)` does. Saved paths stay stored.
+    func cancel(for userID: String) async throws {
+        try await write(Self.noPlan, for: userID) { [store] in
+            try await store.removePremiumPlan(for: userID)
+        }
+    }
+
+    /// Of overlapping writes the one started last wins, in whatever order they
+    /// finish. A failed one changes nothing.
+    private func write(
+        _ value: String,
+        for userID: String,
+        to server: () async throws -> Void
+    ) async throws {
         let key = Self.hash(of: userID)
         let removal = removals[key, default: 0]
+        startedWrites[key, default: 0] += 1
+        let number = startedWrites[key, default: 0]
         do {
-            try await store.setPremiumPlan(plan, for: userID)
+            try await server()
         } catch PremiumError.unrecognizedPlan {
             revisions[key, default: 0] += 1
             set(nil, forKey: key)
             throw PremiumError.unrecognizedPlan
         }
-        guard removal == removals[key, default: 0] else { return }
+        guard removal == removals[key, default: 0], number > appliedWrites[key, default: 0] else { return }
+        appliedWrites[key] = number
         revisions[key, default: 0] += 1
-        set(plan.rawValue, forKey: key)
+        set(value, forKey: key)
     }
 
     /// Drops the cached status, such as after the account was deleted.
