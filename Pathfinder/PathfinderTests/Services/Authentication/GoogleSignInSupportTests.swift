@@ -72,31 +72,3 @@ final class GoogleCredentialProviderTests: XCTestCase {
         }
     }
 }
-
-@MainActor
-final class AuthenticationNonceTests: XCTestCase {
-
-    func testRandom_is64LowercaseHexCharacters() {
-        let nonce = AuthenticationNonce.random()
-
-        XCTAssertEqual(nonce.count, 64)
-        XCTAssertTrue(nonce.allSatisfy { "0123456789abcdef".contains($0) }, nonce)
-    }
-
-    func testRandom_doesNotRepeat() {
-        let nonces = (0..<500).map { _ in AuthenticationNonce.random() }
-
-        XCTAssertEqual(Set(nonces).count, nonces.count)
-    }
-
-    func testSHA256_matchesKnownVectors() {
-        XCTAssertEqual(
-            AuthenticationNonce.sha256("abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        )
-        XCTAssertEqual(
-            AuthenticationNonce.sha256(""),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        )
-    }
-}

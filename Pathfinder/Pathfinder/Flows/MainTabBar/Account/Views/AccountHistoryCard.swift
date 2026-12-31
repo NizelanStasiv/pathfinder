@@ -13,6 +13,9 @@ struct AccountHistoryCard: View {
     let isAvailable: Bool
     @Binding var isSaving: Bool
     let usage: String
+    var canDelete = false
+    var isDeleting = false
+    var onDelete: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -28,6 +31,8 @@ struct AccountHistoryCard: View {
                     .accessibilityLabel(String(localized: "Saved data"))
                     .accessibilityValue(spokenUsage)
                     .accessibilityIdentifier("accountHistoryUsage")
+                Divider()
+                deleteButton
             }
             .disabled(!isAvailable)
             // A disabled toggle alone does not gray out the labels.
@@ -42,6 +47,27 @@ struct AccountHistoryCard: View {
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
     }
 
+    private var deleteButton: some View {
+        Button(role: .destructive, action: onDelete) {
+            Text(String(localized: "Delete saved paths"))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+                .opacity(isDeleting ? 0 : 1)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(canDelete || isDeleting ? Color.red : Color.secondary)
+        .disabled(!canDelete)
+        .accessibilityLabel(String(localized: "Delete saved paths"))
+        .accessibilityValue(isDeleting ? String(localized: "In progress") : "")
+        .accessibilityIdentifier("accountDeleteHistoryButton")
+        .overlay {
+            if isDeleting {
+                ProgressView()
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
     /// A lone dash is not read out in a useful way.
     private var spokenUsage: String {
         usage == "\u{2014}" ? String(localized: "Not available") : usage
@@ -49,7 +75,11 @@ struct AccountHistoryCard: View {
 
     private var caption: String {
         isAvailable
-            ? String(localized: "Paths are saved on this device only.")
+            ? String(localized: """
+                Paths are saved in your account in the cloud. Without Pro, only the newest \
+                \(PremiumStatus.freeHistoryLimit) are kept (\(PremiumStatus.proHistoryLimit) with Pro). \
+                The oldest are removed.
+                """)
             : String(localized: "Sign in to save your path history.")
     }
 }

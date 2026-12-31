@@ -177,28 +177,178 @@ final class MainViewModelHistoryTests: XCTestCase {
         await saved(2)
     }
 
-    // MARK: - History limit
+    // MARK: - Saved paths
 
-    func testSave_passesTheLimitOfTheSignedInUser() async {
-        await fix()
-        viewModel.setDestination(.work)
-
-        await answer(0, .success(route()))
-
-        await saved(1)
-        XCTAssertEqual(store.saves.map(\.limit), [PremiumStatus.freeHistoryLimit])
-        XCTAssertEqual(limitRequests, ["user-1"])
+    private func savedEntry(mode: TravelMode = .driving) -> RouteHistoryEntry {
+        .stub(1, mode: mode)
     }
 
-    func testSave_unknownLimit_passesNil() async {
-        limit = nil
+    func testShowSavedRoute_showsItWithoutRequestOrSave() async {
+        await fix()
+        let entry = savedEntry()
+
+        viewModel.showSavedRoute(entry)
+        try? await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertEqual(viewModel.routeState, .loaded(entry.route))
+        XCTAssertEqual(viewModel.destination, entry.destination)
+        XCTAssertEqual(viewModel.travelMode, .driving)
+        XCTAssertEqual(viewModel.savedPathDate, entry.savedAt)
+        XCTAssertEqual(viewModel.cameraCommand?.target, .fit(viewModel.routeLine))
+        XCTAssertFalse(viewModel.routeLine.isEmpty)
+        XCTAssertEqual(routes.calls.count, 0)
+        XCTAssertEqual(store.saves.count, 0)
+    }
+
+    func testShowSavedRoute_beforeAFix_isNotReplacedOrMovedByIt() async {
+        let entry = savedEntry()
+        viewModel.showSavedRoute(entry)
+        let command = viewModel.cameraCommand
+
+        await fix()
+
+        XCTAssertEqual(viewModel.routeState, .loaded(entry.route))
+        XCTAssertEqual(viewModel.cameraCommand, command)
+        XCTAssertEqual(routes.calls.count, 0)
+    }
+
+    func testShowSavedRoute_cancelsTheRunningRequest() async {
+        await fix()
+        viewModel.setDestination(.home)
+        await wait { self.routes.isPending(0) }
+        let entry = savedEntry()
+
+        viewModel.showSavedRoute(entry)
+        await answer(0, .success(route(9)))
+        try? await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertTrue(routes.cancelled.contains(0))
+        XCTAssertEqual(viewModel.routeState, .loaded(entry.route))
+        XCTAssertEqual(store.saves.count, 0)
+    }
+
+    func testAfterSavedRoute_modeChangeAndRetry_requestAndSaveUnderANewID() async {
+        await fix()
+        viewModel.setDestination(.work)
+        await answer(0, .success(route(1)))
+        await saved(1)
+        viewModel.showSavedRoute(savedEntry(mode: .walking))
+
+        viewModel.selectTravelMode(.driving)
+        XCTAssertNil(viewModel.savedPathDate)
+        await answer(1, .success(route(2)))
+        viewModel.retryRoute()
+        await answer(2, .success(route(3)))
+
+        await saved(3)
+        XCTAssertNotEqual(store.saves[1].id, store.saves[0].id)
+        XCTAssertNotEqual(store.saves[1].id, savedEntry().id)
+        XCTAssertEqual(store.saves[2].id, store.saves[1].id)
+        XCTAssertEqual(store.saves[1].destination, savedEntry().destination)
+    }
+
+    /// "Find current departures" asks again for the same place and mode.
+    func testRetryOfASavedRoute_requestsAndDropsTheSavedDate() async {
+        await fix()
+        viewModel.showSavedRoute(savedEntry(mode: .transit))
+
+        viewModel.retryRoute()
+
+        XCTAssertNil(viewModel.savedPathDate)
+        XCTAssertEqual(viewModel.routeState, .loading)
+        await wait { self.routes.isPending(0) }
+        XCTAssertEqual(routes.calls.first, .init(origin: .home, destination: .work, mode: .transit))
+    }
+
+    func testClearSavedRoute_forTheOwner_keepsIt() async {
+        await fix()
+        viewModel.showSavedRoute(savedEntry())
+
+        viewModel.clearSavedRouteOfPreviousUser()
+
+        XCTAssertNotNil(viewModel.savedPathDate)
+        XCTAssertNotNil(viewModel.destination)
+    }
+
+    func testClearSavedRoute_afterSignOutOrAnotherUser_removesIt() async {
+        await fix()
+        for next in [nil, "user-2"] {
+            userID = "user-1"
+            viewModel.showSavedRoute(savedEntry())
+            userID = next
+
+            viewModel.clearSavedRouteOfPreviousUser()
+
+            XCTAssertNil(viewModel.savedPathDate, "\(String(describing: next))")
+            XCTAssertNil(viewModel.destination)
+            XCTAssertEqual(viewModel.routeState, .idle)
+            XCTAssertEqual(viewModel.routeSegments, [])
+        }
+        XCTAssertEqual(routes.calls.count, 0)
+    }
+
+    func testClearSavedRoute_leavesARouteThatIsNotFromHistory() async {
+        await fix()
+        viewModel.showSavedRoute(savedEntry())
+        viewModel.setDestination(.work)
+        userID = nil
+
+        viewModel.clearSavedRouteOfPreviousUser()
+
+        XCTAssertEqual(viewModel.destination, .work)
+        XCTAssertEqual(viewModel.routeState, .loading)
+    }
+
+    func testShowRoute_onASavedRoute_fitsAgainWithoutRequestOrSave() async throws {
+        await fix()
+        viewModel.showSavedRoute(savedEntry())
+        XCTAssertTrue(viewModel.canShowRoute)
+        let first = try XCTUnwrap(viewModel.cameraCommand)
+        viewModel.cameraCommandApplied(first.id)
+
+        viewModel.showRoute()
+        try? await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertEqual(viewModel.cameraCommand?.target, .fit(viewModel.routeLine))
+        XCTAssertNotEqual(viewModel.cameraCommand?.id, first.id)
+        XCTAssertNotNil(viewModel.savedPathDate)
+        XCTAssertEqual(routes.calls.count, 0)
+        XCTAssertEqual(store.saves.count, 0)
+
+        viewModel.clearDestination()
+        XCTAssertFalse(viewModel.canShowRoute)
+    }
+
+    func testSavedRouteWithoutALine_cannotBeShown() {
+        let entry = RouteHistoryEntry(
+            id: UUID(),
+            savedAt: .now,
+            destination: .work,
+            route: TravelRoute(mode: .walking, geometry: [.home], duration: 1, distance: 0)
+        )
+
+        viewModel.showSavedRoute(entry)
+        viewModel.showRoute()
+
+        XCTAssertEqual(viewModel.routeState, .loaded(entry.route))
+        XCTAssertFalse(viewModel.canShowRoute)
+        XCTAssertNil(viewModel.cameraCommand)
+    }
+
+    // MARK: - History limit
+
+    func testSavedRoute_isTrimmedToTheLimitKeepingItsID() async {
         await fix()
         viewModel.setDestination(.work)
 
         await answer(0, .success(route()))
 
-        await saved(1)
-        XCTAssertEqual(store.saves.map(\.limit), [nil])
+        await wait { self.store.trims.count == 1 }
+        XCTAssertEqual(limitRequests, ["user-1"])
+        XCTAssertEqual(
+            store.trims,
+            [.init(limit: PremiumStatus.freeHistoryLimit, id: store.saves[0].id, userID: "user-1")]
+        )
     }
 
     func testGuest_neverAsksForALimit() async {
@@ -208,29 +358,20 @@ final class MainViewModelHistoryTests: XCTestCase {
 
         await answer(0, .success(route()))
         await wait { self.viewModel.routeState == .loaded(self.route()) }
+        try? await Task.sleep(for: .milliseconds(100))
 
         XCTAssertEqual(limitRequests, [])
+        XCTAssertEqual(store.trims, [])
     }
 
-    func testQueuedSave_usesTheLimitAtTheTimeItRuns() async {
-        store.holdsSaves = true
+    func testShowingASavedPath_neverAsksForALimitOrTrims() async {
         await fix()
-        viewModel.setDestination(.work)
-        await answer(0, .success(route(1)))
-        await saved(1)
-        // Queued behind the held save, while the limit is still the free one.
-        viewModel.selectTravelMode(.driving)
-        await answer(1, .success(route(2)))
-        await wait { self.viewModel.routeState == .loaded(self.route(2)) }
 
-        limit = PremiumStatus.proHistoryLimit
-        store.releaseSave()
+        viewModel.showSavedRoute(.stub(1))
+        try? await Task.sleep(for: .milliseconds(100))
 
-        await saved(2)
-        XCTAssertEqual(
-            store.saves.map(\.limit),
-            [PremiumStatus.freeHistoryLimit, PremiumStatus.proHistoryLimit]
-        )
+        XCTAssertEqual(limitRequests, [])
+        XCTAssertEqual(store.trims, [])
     }
 
     // MARK: - Location access

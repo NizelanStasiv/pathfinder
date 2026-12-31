@@ -7,19 +7,16 @@
 
 import SwiftUI
 
-/// Icon and title of a sign-in button. The spinner takes the place of the
-/// icon, so the button keeps its size.
+/// Logo and title of the Google sign-in button. The spinner takes the place
+/// of the logo, so the button keeps its size.
 struct AuthenticationButtonLabel: View {
     @ScaledMetric(relativeTo: .headline) private var iconSize: CGFloat = 20
 
-    let title: String
-    let icon: Image
     let isLoading: Bool
-    let spinnerColor: Color
 
     var body: some View {
         HStack(spacing: 10) {
-            icon
+            Image(.googleLogo)
                 .resizable()
                 .scaledToFit()
                 .frame(width: iconSize, height: iconSize)
@@ -28,10 +25,10 @@ struct AuthenticationButtonLabel: View {
                 .overlay {
                     if isLoading {
                         ProgressView()
-                            .tint(spinnerColor)
+                            .tint(Color(.brandDark))
                     }
                 }
-            Text(title)
+            Text(String(localized: "Continue with Google"))
         }
     }
 }

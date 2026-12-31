@@ -13,7 +13,7 @@ service cloud.firestore {
         && (!('displayName' in data) || isShortString(data.displayName))
         && (!('email' in data) || isShortString(data.email))
         && (!('photoURL' in data) || isShortString(data.photoURL))
-        && (!('provider' in data) || data.provider in ['google', 'apple'])
+        && (!('provider' in data) || data.provider == 'google')
         && (!('createdAt' in data) || data.createdAt is timestamp)
         // Test subscription: nothing is charged, so the owner may set it.
         && (!('premium' in data) || data.premium in ['pro']);
@@ -27,12 +27,46 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
 
+    // Fields written by the app, see RouteHistoryDocument.swift. Rules cannot
+    // loop, so only the number of legs is checked, not their contents.
+    function isValidPath(data) {
+      return data.keys().hasOnly(
+          ['schemaVersion', 'savedAt', 'destination', 'mode', 'geometry', 'duration',
+           'distance', 'departure', 'arrival', 'legs', 'sizeInBytes'])
+        && data.keys().hasAll(
+          ['schemaVersion', 'savedAt', 'destination', 'mode', 'geometry', 'duration',
+           'legs', 'sizeInBytes'])
+        && data.schemaVersion is int && data.schemaVersion == 1
+        && data.savedAt == request.time
+        && data.destination is latlng
+        && data.mode in ['walking', 'driving', 'transit']
+        && data.geometry is string && data.geometry.size() <= 900000
+        && isNumberUpTo(data.duration, 31536000)
+        && (!('distance' in data) || isNumberUpTo(data.distance, 100000000))
+        && (!('departure' in data) || data.departure is timestamp)
+        && (!('arrival' in data) || data.arrival is timestamp)
+        && data.legs is list && data.legs.size() <= 40
+        && data.sizeInBytes is int && data.sizeInBytes > 0 && data.sizeInBytes <= 1048576;
+    }
+
+    function isNumberUpTo(value, maximum) {
+      return value is number && value >= 0 && value <= maximum;
+    }
+
     // Everything not matched here is denied.
     match /users/{userId} {
       allow get: if isOwner(userId);
       allow create, update: if isOwner(userId) && isValidUser(request.resource.data);
       // Account deletion removes the user's own document.
       allow delete: if isOwner(userId);
+    }
+
+    // The saved route history. Deleting the user document does not delete it.
+    match /users/{userId}/paths/{pathId} {
+      allow get, list, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && pathId.matches('[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}')
+        && isValidPath(request.resource.data);
     }
   }
 }

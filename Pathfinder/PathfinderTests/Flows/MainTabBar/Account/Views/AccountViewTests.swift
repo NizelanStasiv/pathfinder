@@ -56,6 +56,9 @@ final class AccountViewTests: XCTestCase {
         let viewModel = AccountViewModel(authenticationService: service)
         let hosted = try HostedView(AccountView(viewModel: viewModel))
         self.hosted = hosted
+        let loaded = await hosted.waitUntil { hosted.recognizedText().contains("Alex") }
+        XCTAssertTrue(loaded, hosted.recognizedText())
+        hosted.scrollToBottom()
         let idle = await hosted.waitUntil { hosted.recognizedText().contains("Delete account") }
         XCTAssertTrue(idle, hosted.recognizedText())
         let reached = expectation(description: "deletion running")
@@ -73,6 +76,7 @@ final class AccountViewTests: XCTestCase {
 
         XCTAssertTrue(deleted)
         let guest = await hosted.waitUntil {
+            hosted.scrollToTop()
             let text = hosted.recognizedText()
             return text.contains("Log in or sign up") && !text.contains("Sign out")
                 && !text.contains("Delete account") && !text.contains("Alex Morgan")
@@ -87,7 +91,8 @@ final class AccountViewTests: XCTestCase {
         let hosted = try host(FakeAuthenticationService())
 
         let shown = await hosted.waitUntil {
-            hosted.switches.count == 1 && hosted.recognizedText().contains("Sign in to save")
+            hosted.scrollToBottom()
+            return hosted.switches.count == 1 && hosted.recognizedText().contains("Sign in to save")
         }
 
         XCTAssertTrue(shown, hosted.recognizedText())
@@ -154,6 +159,18 @@ final class AccountViewTests: XCTestCase {
         let active = await hosted.waitUntil { self.joinedText(hosted).contains("Your plan is active") }
         XCTAssertTrue(active, hosted.recognizedText())
         attach(hosted, "account-premium-active")
+    }
+
+    func testHistoryCardCaption_namesBothLimits() async throws {
+        let hosted = try HostedView(AccountHistoryCard(isAvailable: true, isSaving: .constant(true), usage: "1 path"))
+        self.hosted = hosted
+
+        let shown = await hosted.waitUntil {
+            let text = self.joinedText(hosted)
+            return text.contains("only the newest 10") && text.contains("100 with Pro")
+        }
+
+        XCTAssertTrue(shown, hosted.recognizedText())
     }
 
     func testRootView_passesThePremiumStatusToTheAccountTab() async throws {
@@ -230,11 +247,20 @@ final class AccountViewTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) async {
-        let shown = await hosted.waitUntil {
+        let top = await hosted.waitUntil {
             let text = hosted.recognizedText()
-            return ["Alex Morgan", "alex@example.com", "Sign out", "Delete account"].allSatisfy(text.contains)
+            return ["Alex Morgan", "alex@example.com"].allSatisfy(text.contains)
         }
-        XCTAssertTrue(shown, hosted.recognizedText(), file: file, line: line)
+        XCTAssertTrue(top, hosted.recognizedText(), file: file, line: line)
+        XCTAssertFalse(hosted.recognizedText().contains("Log in or sign up"), file: file, line: line)
+
+        hosted.scrollToBottom()
+
+        let bottom = await hosted.waitUntil {
+            let text = hosted.recognizedText()
+            return ["Sign out", "Delete account"].allSatisfy(text.contains)
+        }
+        XCTAssertTrue(bottom, hosted.recognizedText(), file: file, line: line)
         XCTAssertFalse(hosted.recognizedText().contains("Log in or sign up"), file: file, line: line)
     }
 

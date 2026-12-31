@@ -59,6 +59,22 @@ final class MainTabBarViewTests: XCTestCase {
         XCTAssertTrue(shown)
     }
 
+    func testMainTab_listensToTheHistoryOfTheSignedInUser() async throws {
+        let store = FakeRouteHistoryStore()
+        let hosted = try HostedView(MainTabBarView(
+            viewModel: MainTabBarViewModel(),
+            mainScreenServices: MainScreenServices(routeHistoryStore: store),
+            authenticationService: FakeAuthenticationService(currentUser: .stub())
+        ))
+        self.hosted = hosted
+
+        let listening = await hosted.waitUntil { !store.listeners.isEmpty }
+
+        XCTAssertTrue(listening)
+        XCTAssertEqual(store.listeners.first?.userID, "user-1")
+        XCTAssertEqual(store.listeners.first?.limit, RouteHistoryViewModel.pageSize)
+    }
+
     func testSettingsTab_writesToTheInjectedAppearance() async throws {
         let appearance = AppearanceSettings()
         appearance.setDarkMode(true)

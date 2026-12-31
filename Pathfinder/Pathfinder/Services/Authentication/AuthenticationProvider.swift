@@ -7,5 +7,4 @@
 
 nonisolated enum AuthenticationProvider: String, CaseIterable, Sendable {
     case google
-    case apple
 }

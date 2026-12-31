@@ -323,6 +323,52 @@ final class PremiumStatusTests: XCTestCase {
         assert(makeStatus(), "user-2", plan: .pro, limit: 100)
     }
 
+    // MARK: - Confirmed limit
+
+    func testConfirmedLimit_cachedPro_needsNoRead() async throws {
+        let status = makeStatus()
+        try await status.activate(.pro, for: "user-1")
+        store.readError = AuthenticationError.network
+
+        let limit = await status.confirmedHistoryLimit(for: "user-1")
+
+        XCTAssertEqual(limit, 100)
+        XCTAssertEqual(store.reads, [])
+    }
+
+    func testConfirmedLimit_cachedNoneButProOnTheServer_isThePro() async throws {
+        let status = makeStatus()
+        try await status.refresh(for: "user-1")
+        store.plans["user-1"] = .pro
+
+        let limit = await status.confirmedHistoryLimit(for: "user-1")
+
+        XCTAssertEqual(limit, 100)
+        assert(status, plan: .pro, limit: 100)
+    }
+
+    func testConfirmedLimit_noPlanOnTheServer_isTheFreeOne() async {
+        let status = makeStatus()
+
+        let limit = await status.confirmedHistoryLimit(for: "user-1")
+
+        XCTAssertEqual(limit, 10)
+        XCTAssertEqual(store.reads, ["user-1"])
+    }
+
+    func testConfirmedLimit_whenTheServerCannotBeRead_isNilDespiteACachedNone() async throws {
+        let status = makeStatus()
+        try await status.refresh(for: "user-1")
+
+        for error in [AuthenticationError.network as any Error, PremiumError.unrecognizedPlan] {
+            store.readError = error
+
+            let limit = await status.confirmedHistoryLimit(for: "user-1")
+
+            XCTAssertNil(limit, "\(error)")
+        }
+    }
+
     func testInertStore_hasNoPlan() async throws {
         let status = PremiumStatus()
 

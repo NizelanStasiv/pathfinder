@@ -7,8 +7,6 @@ final class AuthenticationViewModelTests: XCTestCase {
     private let messages: [(AuthenticationError, String)] = [
         (.network, "Check your internet connection and try again."),
         (.notConfigured, "This sign-in method is not available yet."),
-        (.accountExistsWithDifferentProvider,
-         "An account with this email already exists. Use the other sign-in method."),
         (.accountMismatch, "Use the account you are signed in with."),
         (.unknown, "Something went wrong. Please try again.")
     ]
@@ -76,7 +74,7 @@ final class AuthenticationViewModelTests: XCTestCase {
         service.result = .failure(URLError(.notConnectedToInternet))
         let viewModel = AuthenticationViewModel(authenticationService: service)
 
-        await viewModel.signIn(with: .apple)
+        await viewModel.signIn(with: .google)
 
         XCTAssertEqual(viewModel.errorMessage, "Check your internet connection and try again.")
     }
@@ -87,7 +85,7 @@ final class AuthenticationViewModelTests: XCTestCase {
             service.result = .failure(error)
             let viewModel = AuthenticationViewModel(authenticationService: service)
 
-            let signedIn = await viewModel.signIn(with: .apple)
+            let signedIn = await viewModel.signIn(with: .google)
 
             XCTAssertFalse(signedIn)
             XCTAssertNil(viewModel.errorMessage)
@@ -119,9 +117,9 @@ final class AuthenticationViewModelTests: XCTestCase {
         let viewModel = AuthenticationViewModel(authenticationService: service)
         let started = expectation(description: "sign-in started")
         service.onSignInStarted = { started.fulfill() }
-        let first = Task { await viewModel.signIn(with: .apple) }
+        let first = Task { await viewModel.signIn(with: .google) }
         await fulfillment(of: [started], timeout: 5)
-        XCTAssertEqual(viewModel.signingInProvider, .apple)
+        XCTAssertEqual(viewModel.signingInProvider, .google)
         XCTAssertTrue(viewModel.isSigningIn)
 
         // A second call that reached the service would suspend and never return.
@@ -129,8 +127,8 @@ final class AuthenticationViewModelTests: XCTestCase {
         let second = await viewModel.signIn(with: .google)
 
         XCTAssertFalse(second)
-        XCTAssertEqual(service.requestedProviders, [.apple])
-        XCTAssertEqual(viewModel.signingInProvider, .apple)
+        XCTAssertEqual(service.requestedProviders, [.google])
+        XCTAssertEqual(viewModel.signingInProvider, .google)
         service.complete()
         let firstResult = await first.value
         XCTAssertTrue(firstResult)

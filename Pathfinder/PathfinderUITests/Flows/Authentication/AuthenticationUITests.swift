@@ -2,7 +2,6 @@ import XCTest
 
 /// The app is launched with inert services, so it never reaches the production
 /// Firebase project and Google always reports that it is not configured.
-/// Apple is never tapped.
 final class AuthenticationUITests: XCTestCase {
 
     private static let largestTextArguments = [
@@ -21,26 +20,25 @@ final class AuthenticationUITests: XCTestCase {
     }
 
     @MainActor
-    func testPortrait_showsTitleDescriptionAndHittableButtons() throws {
+    func testPortrait_showsTitleDescriptionAndOnlyTheGoogleButton() throws {
         let app = launchOnAuthentication()
 
         XCTAssertTrue(title(in: app).exists)
         XCTAssertTrue(description(in: app).exists)
-        XCTAssertEqual(appleButton(in: app).label, "Continue with Apple")
         XCTAssertEqual(googleButton(in: app).label, "Continue with Google")
-        XCTAssertTrue(appleButton(in: app).isHittable)
         XCTAssertTrue(googleButton(in: app).isHittable)
+        assertOnlyGoogleButton(in: app)
         attachScreenshot("portrait")
     }
 
     @MainActor
-    func testPortrait_centersTitleAndPlacesEqualButtonsAtBottom() throws {
+    func testPortrait_centersTitleAndPlacesGoogleButtonAtBottom() throws {
         let app = launchOnAuthentication()
         let window = app.windows.firstMatch.frame
 
         assertLayout(in: app, window: window)
         XCTAssertLessThan(description(in: app).frame.maxY, window.height * 0.4)
-        XCTAssertGreaterThan(appleButton(in: app).frame.minY, window.height * 0.7)
+        XCTAssertGreaterThan(googleButton(in: app).frame.minY, window.height * 0.7)
     }
 
     @MainActor
@@ -50,38 +48,35 @@ final class AuthenticationUITests: XCTestCase {
 
         XCTAssertTrue(title(in: app).isHittable)
         XCTAssertTrue(description(in: app).isHittable)
-        XCTAssertTrue(appleButton(in: app).isHittable)
         XCTAssertTrue(googleButton(in: app).isHittable)
+        assertOnlyGoogleButton(in: app)
         assertLayout(in: app, window: window)
         attachScreenshot("landscape")
     }
 
     @MainActor
-    func testLargestText_bothButtonsCanBeReachedByScrolling() throws {
+    func testLargestText_googleButtonIsAtTheBottom() throws {
         let defaultHeight = defaultTitleHeight()
         let app = launchOnAuthentication(arguments: Self.largestTextArguments)
         // Guards against the text size argument being silently ignored.
         XCTAssertGreaterThan(title(in: app).frame.height, defaultHeight * 1.3)
         attachScreenshot("xxxl-portrait-top")
 
-        assertReachable(appleButton(in: app), in: app)
-        assertReachable(googleButton(in: app), in: app)
+        assertAtBottomAfterScrolling(in: app)
         attachScreenshot("xxxl-portrait-bottom")
     }
 
     @MainActor
-    func testLargestTextInLandscape_bothButtonsCanBeReachedByScrolling() throws {
+    func testLargestTextInLandscape_googleButtonIsAtTheBottom() throws {
         let app = launchOnAuthentication(arguments: Self.largestTextArguments, landscape: true)
         attachScreenshot("xxxl-landscape-top")
 
-        assertReachable(appleButton(in: app), in: app)
-        attachScreenshot("xxxl-landscape-apple")
-        assertReachable(googleButton(in: app), in: app)
+        assertAtBottomAfterScrolling(in: app)
         attachScreenshot("xxxl-landscape-bottom")
     }
 
     @MainActor
-    func testGoogleNotConfigured_showsAlertAndLeavesButtonsEnabled() throws {
+    func testGoogleNotConfigured_showsAlertAndLeavesButtonEnabled() throws {
         let app = launchOnAuthentication()
 
         // The second round checks that a retry works after dismissing.
@@ -94,7 +89,6 @@ final class AuthenticationUITests: XCTestCase {
             if round == 1 { attachScreenshot("google-alert") }
             alert.buttons["OK"].tap()
             XCTAssertTrue(alert.waitForNonExistence(timeout: 10))
-            XCTAssertTrue(appleButton(in: app).isEnabled)
             XCTAssertTrue(googleButton(in: app).isEnabled)
             XCTAssertTrue(googleButton(in: app).isHittable)
             XCTAssertTrue(app.descendants(matching: .any)["authenticationScreen"].exists)
@@ -200,7 +194,7 @@ final class AuthenticationUITests: XCTestCase {
         }
         login.tap()
         XCTAssertTrue(app.descendants(matching: .any)["authenticationScreen"].waitForExistence(timeout: 10))
-        XCTAssertTrue(appleButton(in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(googleButton(in: app).waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["onboardingLoginButton"].waitForNonExistence(timeout: 10))
         return app
     }
@@ -216,20 +210,45 @@ final class AuthenticationUITests: XCTestCase {
     @MainActor
     private func assertLayout(in app: XCUIApplication, window: CGRect) {
         let headline = title(in: app).frame
-        let apple = appleButton(in: app).frame
         let google = googleButton(in: app).frame
+        let note = limitationsNote(in: app).frame
 
         XCTAssertEqual(headline.midX, window.midX, accuracy: 1)
         XCTAssertEqual(description(in: app).frame.midX, window.midX, accuracy: 1)
-        XCTAssertEqual(apple.midX, window.midX, accuracy: 1)
-        XCTAssertEqual(apple.width, google.width, accuracy: 1)
-        XCTAssertEqual(apple.height, google.height, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(apple.height, 54)
-        XCTAssertLessThanOrEqual(apple.width, 561)
-        XCTAssertLessThanOrEqual(description(in: app).frame.maxY, apple.minY)
-        XCTAssertLessThanOrEqual(apple.maxY, google.minY)
+        XCTAssertEqual(note.midX, window.midX, accuracy: 1)
+        XCTAssertEqual(google.midX, window.midX, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(google.height, 54)
+        XCTAssertLessThanOrEqual(google.width, 561)
+        XCTAssertLessThanOrEqual(description(in: app).frame.maxY, note.minY)
+        XCTAssertLessThanOrEqual(note.maxY, google.minY)
         XCTAssertLessThanOrEqual(google.maxY, window.maxY)
         XCTAssertGreaterThan(google.maxY, window.maxY - 80)
+    }
+
+    @MainActor
+    private func assertOnlyGoogleButton(in app: XCUIApplication) {
+        XCTAssertEqual(
+            app.buttons.allElementsBoundByIndex.map(\.identifier).sorted(),
+            ["authenticationBackButton", "authenticationGoogleButton"]
+        )
+        XCTAssertFalse(app.buttons["Continue with Apple"].exists)
+        XCTAssertFalse(app.staticTexts["Continue with Apple"].exists)
+    }
+
+    /// Scrolls to the end of the screen, where the button must be.
+    @MainActor
+    private func assertAtBottomAfterScrolling(in app: XCUIApplication) {
+        let google = googleButton(in: app)
+        assertReachable(google, in: app)
+        for _ in 0..<3 {
+            drag(in: app, up: true)
+        }
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(google.isHittable)
+        XCTAssertTrue(window.contains(google.frame), "\(google.frame) is not inside \(window)")
+        XCTAssertGreaterThan(google.frame.maxY, window.maxY - 80)
+        XCTAssertLessThanOrEqual(limitationsNote(in: app).frame.maxY, google.frame.minY)
+        assertOnlyGoogleButton(in: app)
     }
 
     /// Drags along the side margin, so that no gesture ever starts on a button.
@@ -281,8 +300,8 @@ final class AuthenticationUITests: XCTestCase {
     }
 
     @MainActor
-    private func appleButton(in app: XCUIApplication) -> XCUIElement {
-        app.buttons["authenticationAppleButton"]
+    private func limitationsNote(in app: XCUIApplication) -> XCUIElement {
+        app.staticTexts["authenticationLimitationsNote"]
     }
 
     @MainActor

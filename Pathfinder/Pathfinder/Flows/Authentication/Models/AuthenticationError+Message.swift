@@ -17,8 +17,6 @@ nonisolated extension AuthenticationError {
             String(localized: "Check your internet connection and try again.")
         case .notConfigured:
             String(localized: "This sign-in method is not available yet.")
-        case .accountExistsWithDifferentProvider:
-            String(localized: "An account with this email already exists. Use the other sign-in method.")
         case .accountMismatch:
             String(localized: "Use the account you are signed in with.")
         case .unknown:

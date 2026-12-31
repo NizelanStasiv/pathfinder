@@ -8,10 +8,16 @@
 import SwiftUI
 
 struct MapControlButtons: View {
+    /// The width of the column.
+    static let buttonSize: CGFloat = 48
+
     let downloadProgress: Double?
     let hasDownloadFailed: Bool
     let onLocate: () -> Void
+    /// `nil` without a path on the map, which hides its button.
+    let onShowRoute: (() -> Void)?
     let onOfflineMaps: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 8) {
@@ -20,6 +26,15 @@ struct MapControlButtons: View {
             }
             .accessibilityLabel(String(localized: "Show my location"))
             .accessibilityIdentifier("locateMeButton")
+
+            if let onShowRoute {
+                Button(action: onShowRoute) {
+                    icon("point.topleft.down.to.point.bottomright.curvepath")
+                }
+                .accessibilityLabel(String(localized: "Show the whole path"))
+                .accessibilityIdentifier("fitRouteButton")
+                .transition(reduceMotion ? .identity : .scale.combined(with: .opacity))
+            }
 
             Button(action: onOfflineMaps) {
                 icon("arrow.down.circle")
@@ -44,6 +59,7 @@ struct MapControlButtons: View {
             .accessibilityIdentifier("offlineMapsButton")
         }
         .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: onShowRoute != nil)
     }
 
     /// `nil` while idle.
@@ -58,7 +74,7 @@ struct MapControlButtons: View {
         Image(systemName: systemName)
             .font(.title3)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .frame(width: 48, height: 48)
+            .frame(width: Self.buttonSize, height: Self.buttonSize)
             .background(.regularMaterial, in: Circle())
             .contentShape(Circle())
     }

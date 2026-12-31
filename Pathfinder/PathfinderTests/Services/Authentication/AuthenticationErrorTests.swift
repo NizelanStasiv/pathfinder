@@ -1,4 +1,3 @@
-import AuthenticationServices
 import FirebaseAuth
 import FirebaseFirestore
 import GoogleSignIn
@@ -27,7 +26,6 @@ final class AuthenticationErrorTests: XCTestCase {
 
     func testCancelledCodes() {
         assert(.cancelled, [
-            (ASAuthorizationError.errorDomain, ASAuthorizationError.Code.canceled.rawValue),
             (kGIDSignInErrorDomain, GIDSignInError.Code.canceled.rawValue),
             (AuthErrorDomain, AuthErrorCode.webContextCancelled.rawValue),
             (NSURLErrorDomain, NSURLErrorCancelled)
@@ -50,8 +48,8 @@ final class AuthenticationErrorTests: XCTestCase {
         ])
     }
 
-    func testExistingAccountCodes() {
-        assert(.accountExistsWithDifferentProvider, [
+    func testFormerProviderConflictCodes_areUnknown() {
+        assert(.unknown, [
             (AuthErrorDomain, AuthErrorCode.accountExistsWithDifferentCredential.rawValue),
             (AuthErrorDomain, AuthErrorCode.emailAlreadyInUse.rawValue)
         ])
@@ -73,17 +71,12 @@ final class AuthenticationErrorTests: XCTestCase {
         XCTAssertNil(AuthenticationError.cancelled.message)
         XCTAssertEqual(AuthenticationError.network.message, "Check your internet connection and try again.")
         XCTAssertEqual(AuthenticationError.notConfigured.message, "This sign-in method is not available yet.")
-        XCTAssertEqual(
-            AuthenticationError.accountExistsWithDifferentProvider.message,
-            "An account with this email already exists. Use the other sign-in method."
-        )
         XCTAssertEqual(AuthenticationError.accountMismatch.message, "Use the account you are signed in with.")
         XCTAssertEqual(AuthenticationError.unknown.message, "Something went wrong. Please try again.")
     }
 
     func testUnmappedErrors_areUnknown() {
         assert(.unknown, [
-            (ASAuthorizationError.errorDomain, ASAuthorizationError.Code.unknown.rawValue),
             (kGIDSignInErrorDomain, GIDSignInError.Code.unknown.rawValue),
             (AuthErrorDomain, AuthErrorCode.internalError.rawValue),
             ("Some.domain", 1)
@@ -106,7 +99,7 @@ final class AuthenticationErrorTests: XCTestCase {
 
     func testAuthenticationError_passesThrough() {
         for value in [AuthenticationError.cancelled, .notConfigured, .network,
-                      .accountExistsWithDifferentProvider, .accountMismatch, .unknown] {
+                      .accountMismatch, .unknown] {
             XCTAssertEqual(AuthenticationError(value), value)
         }
     }

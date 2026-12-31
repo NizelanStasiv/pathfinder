@@ -48,7 +48,8 @@ final class PremiumStatus {
     }
 
     /// How many saved paths to keep. `nil` while the plan is unknown: nothing is
-    /// trimmed then, so that a subscriber never loses paths.
+    /// trimmed then, so that a subscriber never loses paths. From the cache: ask
+    /// `confirmedHistoryLimit(for:)` before deleting anything.
     func historyLimit(for userID: String) -> Int? {
         guard let value = values[Self.hash(of: userID)] else { return nil }
         if value == Self.noPlan {
@@ -58,6 +59,23 @@ final class PremiumStatus {
         case .pro: return Self.proHistoryLimit
         case nil: return nil
         }
+    }
+
+    /// The limit to delete paths by: the server is asked now, so that a cached
+    /// "none" never costs the paths of a plan bought on another device. `nil`,
+    /// and so nothing to remove, if it cannot be read. A cached Pro is not
+    /// checked, as no plan keeps more.
+    func confirmedHistoryLimit(for userID: String) async -> Int? {
+        if plan(for: userID) == .pro {
+            return Self.proHistoryLimit
+        }
+        do {
+            try await refresh(for: userID)
+        } catch {
+            // The store logs it.
+            return nil
+        }
+        return historyLimit(for: userID)
     }
 
     /// Reads the server. A failure leaves the status as it was, except that an

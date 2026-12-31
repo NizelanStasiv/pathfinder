@@ -130,6 +130,55 @@ final class MainViewModelTransitAccessTests: XCTestCase {
         }
     }
 
+    /// A saved transit path into Lviv, which a free user could not request now.
+    func testSavedTransitPathOutsideTheFreeCities_staysLoadedWithoutAccess() async {
+        let entry = RouteHistoryEntry.stub(1, mode: .transit)
+        viewModel.showSavedRoute(entry)
+
+        await fix()
+        await fix(kyiv)
+        viewModel.transitAccessChanged()
+        isWorldwide = true
+        viewModel.transitAccessChanged()
+        await settle()
+
+        XCTAssertEqual(viewModel.routeState, .loaded(entry.route))
+        XCTAssertEqual(viewModel.savedPathDate, entry.savedAt)
+        XCTAssertEqual(routes.calls, [])
+    }
+
+    func testRetryOfASavedPathWithoutAccess_locksAndDropsTheSavedDateAndSaving() async {
+        store.enabledUsers = []
+        await fix()
+        viewModel.setDestination(.work)
+        await answer(0, .walking)
+        await wait { self.viewModel.saving.isOfferVisible && self.store.saves.count == 1 }
+        viewModel.showSavedRoute(.stub(1, mode: .transit))
+        let saves = store.saves.count
+
+        viewModel.retryRoute()
+        await settle()
+
+        XCTAssertEqual(viewModel.routeState, .transitLocked)
+        XCTAssertNil(viewModel.savedPathDate)
+        XCTAssertFalse(viewModel.saving.isOfferVisible)
+        XCTAssertFalse(viewModel.saving.hasFailed)
+        XCTAssertEqual(store.saves.count, saves)
+        XCTAssertEqual(routes.calls.count, 1)
+    }
+
+    func testLocking_hidesTheSaveOfferOfTheLiveRoute() async {
+        await fix()
+        viewModel.setDestination(.work)
+        await answer(0, .walking)
+        await wait { self.viewModel.saving.isOfferVisible }
+
+        viewModel.selectTravelMode(.transit)
+
+        XCTAssertEqual(viewModel.routeState, .transitLocked)
+        XCTAssertFalse(viewModel.saving.isOfferVisible)
+    }
+
     func testDefault_isUnlocked() {
         XCTAssertTrue(MainViewModel().isWorldwideTransitUnlocked)
     }

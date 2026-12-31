@@ -45,9 +45,19 @@ struct MainMapView: View {
             )
             .ignoresSafeArea()
         case .placeholder:
-            Color(.secondarySystemBackground)
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
+            placeholder
         }
+    }
+
+    private var placeholder: some View {
+        Color(.secondarySystemBackground)
+            #if DEBUG
+            // UI tests choose a fixed destination without a real map.
+            .onLongPressGesture {
+                onLongPress(GeoPoint(latitude: 50.4590, longitude: 30.5200))
+            }
+            #endif
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }

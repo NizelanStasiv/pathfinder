@@ -5,15 +5,13 @@ import XCTest
 final class FirebaseAuthenticationServiceTests: XCTestCase {
 
     private let googleCredential = ProviderCredential.google(idToken: "g-id", accessToken: "g-access")
-    private let appleCredential = ProviderCredential.apple(idToken: "a-id", rawNonce: "nonce", fullName: nil)
     private let session = FakeSessionProvider()
     private let silentCredential = ProviderCredential.google(idToken: "saved-id", accessToken: "saved-access")
     private let store = FakeUserStore()
     private let log = CallLog()
     private lazy var google = FakeCredentialProvider(googleCredential)
-    private lazy var apple = FakeCredentialProvider(appleCredential)
     private lazy var service = FirebaseAuthenticationService(
-        session: session, google: google, apple: apple, userStore: store
+        session: session, google: google, userStore: store
     )
 
     func testSignIn_google_usesGoogleProviderAndStoresUser() async throws {
@@ -21,19 +19,9 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
 
         XCTAssertEqual(user, .stub())
         XCTAssertEqual(google.requestCount, 1)
-        XCTAssertEqual(apple.requestCount, 0)
         XCTAssertEqual(session.credentials, [googleCredential])
         XCTAssertEqual(store.signIns, [.init(user: .stub(), provider: .google)])
         XCTAssertTrue(store.activities.isEmpty)
-    }
-
-    func testSignIn_apple_usesAppleProviderAndStoresUser() async throws {
-        _ = try await service.signIn(with: .apple)
-
-        XCTAssertEqual(apple.requestCount, 1)
-        XCTAssertEqual(google.requestCount, 0)
-        XCTAssertEqual(session.credentials, [appleCredential])
-        XCTAssertEqual(store.signIns, [.init(user: .stub(), provider: .apple)])
     }
 
     func testSignIn_credentialFailure_storesNothingAndMapsError() async {
@@ -57,7 +45,7 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
     func testCurrentUser_followsSession() {
         XCTAssertNil(service.currentUser)
 
-        session.currentSession = AuthSession(user: .stub(), providers: [.apple])
+        session.currentSession = AuthSession(user: .stub(), providers: [.google])
 
         XCTAssertEqual(service.currentUser, .stub())
     }
@@ -69,24 +57,21 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
         XCTAssertTrue(store.signIns.isEmpty)
     }
 
-    func testRecordActivity_oneProvider_storesThatProvider() {
-        session.currentSession = AuthSession(user: .stub(), providers: [.apple])
+    func testRecordActivity_googleProvider_storesThatProvider() {
+        session.currentSession = AuthSession(user: .stub(), providers: [.google])
 
         service.recordActivity()
 
-        XCTAssertEqual(store.activities, [.init(user: .stub(), provider: .apple)])
+        XCTAssertEqual(store.activities, [.init(user: .stub(), provider: .google)])
         XCTAssertTrue(store.signIns.isEmpty)
     }
 
-    func testRecordActivity_severalOrNoProviders_leavesProviderUnset() {
-        for providers in [[AuthenticationProvider.apple, .google], []] {
-            session.currentSession = AuthSession(user: .stub(), providers: providers)
+    func testRecordActivity_noProviders_leavesProviderUnset() {
+        session.currentSession = AuthSession(user: .stub(), providers: [])
 
-            service.recordActivity()
+        service.recordActivity()
 
-            XCTAssertEqual(store.activities.last, .init(user: .stub(), provider: nil), "\(providers)")
-        }
-        XCTAssertEqual(store.activities.count, 2)
+        XCTAssertEqual(store.activities, [.init(user: .stub(), provider: nil)])
     }
 
     func testHandleURL_isForwardedToGoogle() {
@@ -97,7 +82,6 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
         XCTAssertTrue(service.handle(url))
 
         XCTAssertEqual(google.handledURLs, [url, url])
-        XCTAssertTrue(apple.handledURLs.isEmpty)
     }
 
     private func assertSignInThrows(
@@ -136,21 +120,7 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
 
     // MARK: - Account deletion
 
-    func testDeleteAccount_apple_runsStepsInOrder() async throws {
-        prepareDeletion(providers: [.apple])
-
-        try await service.deleteAccount()
-
-        XCTAssertEqual(log.calls, [
-            "appleCredential", "reauthenticate", "deleteDocument", "revokeAppleToken", "deleteUser",
-            "googleSignOut"
-        ])
-        XCTAssertEqual(store.deletedUserIDs, ["user-1"])
-        XCTAssertEqual(session.revokedCodes, ["code"])
-        XCTAssertTrue(store.signIns.isEmpty)
-    }
-
-    func testDeleteAccount_google_disconnectsAndRevokesNothing() async throws {
+    func testDeleteAccount_google_runsStepsInOrderAndDisconnects() async throws {
         prepareDeletion(providers: [.google])
 
         try await deleteAndAwaitGoogleSignOut()
@@ -161,28 +131,11 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
         ])
         XCTAssertEqual(session.reauthenticationCredentials, [silentCredential])
         XCTAssertEqual(google.requestCount, 0)
-    }
-
-    func testDeleteAccount_bothLinked_prefersAppleAndDisconnectsGoogle() async throws {
-        prepareDeletion(providers: [.google, .apple])
-
-        try await deleteAndAwaitGoogleSignOut()
-
-        XCTAssertEqual(log.calls, [
-            "appleCredential", "reauthenticate", "deleteDocument", "revokeAppleToken", "deleteUser",
-            "googleDisconnect", "googleSignOut"
-        ])
-        XCTAssertEqual(google.requestCount, 0)
-        XCTAssertFalse(log.calls.contains("googleSilent"))
-    }
-
-    func testDeleteAccount_cancelled_stopsBeforeReauthentication() async {
-        prepareDeletion(providers: [.apple])
-        apple.result = .failure(CancellationError())
-
-        await assertDeletionThrows(.cancelled)
-
-        XCTAssertEqual(log.calls, ["appleCredential"])
+        XCTAssertEqual(store.deletedUserIDs, ["user-1"])
+        XCTAssertEqual(session.deletedUserIDs, ["user-1"])
+        XCTAssertEqual(store.endedDeletions, ["user-1"])
+        XCTAssertTrue(store.signIns.isEmpty)
+        XCTAssertNil(service.currentUser)
     }
 
     // MARK: Google re-authentication
@@ -252,6 +205,10 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
         await assertDeletionThrows(.cancelled)
 
         XCTAssertEqual(log.calls, ["googleSilent", "googleCredential"])
+        XCTAssertTrue(store.deletedUserIDs.isEmpty)
+        XCTAssertTrue(session.deletedUserIDs.isEmpty)
+        XCTAssertEqual(store.endedDeletions, ["user-1"])
+        XCTAssertNotNil(service.currentUser)
     }
 
     func testDeleteAccount_silentStepFails_throwsWithoutSheet() async {
@@ -294,7 +251,6 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
         let failures: [any Error] = [
             AuthenticationError.unknown,
             AuthenticationError.notConfigured,
-            AuthenticationError.accountExistsWithDifferentProvider,
             NSError(domain: "Some.domain", code: 1)
         ]
         for failure in failures {
@@ -323,12 +279,13 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
     }
 
     func testDeleteAccount_documentFailure_keepsAccount() async {
-        prepareDeletion(providers: [.apple, .google])
+        prepareDeletion(providers: [.google])
         store.deletionError = AuthenticationError.network
 
         await assertDeletionThrows(.network)
 
-        XCTAssertEqual(log.calls, ["appleCredential", "reauthenticate", "deleteDocument"])
+        XCTAssertEqual(log.calls, ["googleSilent", "reauthenticate", "deleteDocument"])
+        XCTAssertTrue(session.deletedUserIDs.isEmpty)
         XCTAssertNotNil(service.currentUser)
     }
 
@@ -342,23 +299,19 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
         XCTAssertNotNil(service.currentUser)
     }
 
-    func testDeleteAccount_revocationFailure_stillDeletesUser() async throws {
-        prepareDeletion(providers: [.apple])
-        session.revocationError = URLError(.timedOut)
+    /// Saving paths is blocked while the deletion runs, so it must be lifted
+    /// however the deletion ends.
+    func testDeleteAccount_failureOfEitherRemoval_stillEndsTheDeletion() async {
+        prepareDeletion(providers: [.google])
+        store.deletionError = AuthenticationError.network
+        await assertDeletionThrows(.network)
+        XCTAssertEqual(store.endedDeletions, ["user-1"])
 
-        try await service.deleteAccount()
+        store.deletionError = nil
+        session.deletionError = URLError(.timedOut)
+        await assertDeletionThrows(.network)
 
-        XCTAssertEqual(log.calls.suffix(3), ["revokeAppleToken", "deleteUser", "googleSignOut"])
-    }
-
-    func testDeleteAccount_appleWithoutCode_skipsRevocation() async throws {
-        prepareDeletion(providers: [.apple])
-        apple.result = .success(appleCredential)
-
-        try await service.deleteAccount()
-
-        XCTAssertTrue(session.revokedCodes.isEmpty)
-        XCTAssertNil(service.currentUser)
+        XCTAssertEqual(store.endedDeletions, ["user-1", "user-1"])
     }
 
     func testDeleteAccount_disconnectFailure_stillSucceedsAndSignsOutGoogle() async throws {
@@ -388,13 +341,13 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
     }
 
     func testDeleteAccount_deletesTheConfirmedUserEvenIfSessionChanges() async throws {
-        prepareDeletion(providers: [.apple])
+        prepareDeletion(providers: [.google])
         let reached = expectation(description: "document deletion")
         store.deletionGate.onReached = { reached.fulfill() }
         let deletion = Task { try await service.deleteAccount() }
         await fulfillment(of: [reached], timeout: 5)
 
-        session.currentSession = AuthSession(user: .stub(id: "user-2"), providers: [.apple])
+        session.currentSession = AuthSession(user: .stub(id: "user-2"), providers: [.google])
         store.deletionGate.open()
         try await deletion.value
 
@@ -403,7 +356,7 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
     }
 
     func testSignIn_whileDeleting_isCancelledWithoutOpeningAProvider() async throws {
-        prepareDeletion(providers: [.apple])
+        prepareDeletion(providers: [.google])
         let reached = expectation(description: "document deletion")
         store.deletionGate.onReached = { reached.fulfill() }
         let deletion = Task { try await service.deleteAccount() }
@@ -419,7 +372,7 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
     }
 
     func testSignIn_whenDeletionStartsWhileSheetIsOpen_isCancelled() async throws {
-        prepareDeletion(providers: [.apple])
+        prepareDeletion(providers: [.google])
         let sheet = expectation(description: "provider sheet")
         google.gate.onReached = { sheet.fulfill() }
         let signIn = Task { try await service.signIn(with: .google) }
@@ -442,7 +395,7 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
     }
 
     func testDeleteAccount_signedOut_throwsUnknownAndDoesNothing() async {
-        prepareDeletion(providers: [.apple])
+        prepareDeletion(providers: [.google])
         session.currentSession = nil
 
         await assertDeletionThrows(.unknown)
@@ -450,12 +403,18 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
         XCTAssertTrue(log.calls.isEmpty)
     }
 
-    func testDeleteAccount_noSupportedProvider_throwsUnknown() async {
+    func testDeleteAccount_withoutGoogleProvider_failsAndDeletesNothing() async throws {
         prepareDeletion(providers: [])
 
         await assertDeletionThrows(.unknown)
 
         XCTAssertTrue(log.calls.isEmpty)
+        XCTAssertTrue(store.deletedUserIDs.isEmpty)
+        XCTAssertTrue(session.deletedUserIDs.isEmpty)
+        XCTAssertTrue(store.endedDeletions.isEmpty)
+        XCTAssertNotNil(service.currentUser)
+        // The refusal must not leave the service in the deleting state.
+        _ = try await service.signIn(with: .google)
     }
 
     func testWhileDeleting_otherCallsAreRefusedAndActivityIsNotRecorded() async throws {
@@ -504,9 +463,6 @@ final class FirebaseAuthenticationServiceTests: XCTestCase {
         google.log = log
         google.name = "google"
         google.silentResult = .success(silentCredential)
-        apple.log = log
-        apple.name = "apple"
-        apple.result = .success(.apple(idToken: "a-id", rawNonce: "nonce", fullName: nil, authorizationCode: "code"))
         session.currentSession = AuthSession(user: .stub(), providers: providers, googleEmail: googleEmail)
     }
 

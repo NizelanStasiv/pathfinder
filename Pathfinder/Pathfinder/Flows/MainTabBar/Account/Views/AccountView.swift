@@ -11,6 +11,7 @@ struct AccountView: View {
     @State private var viewModel: AccountViewModel
     @State private var isConfirmingDeletion = false
     @State private var isShowingSubscription = false
+    @State private var isConfirmingHistoryDeletion = false
 
     private let onSignedOut: () -> Void
     private let onLogin: () -> Void
@@ -55,6 +56,12 @@ struct AccountView: View {
                 Button(String(localized: "Cancel"), role: .cancel) {}
             } message: {
                 Text(String(localized: "Your account and saved data will be deleted permanently."))
+            }
+            .alert(String(localized: "Delete saved paths?"), isPresented: $isConfirmingHistoryDeletion) {
+                Button(String(localized: "Delete saved paths"), role: .destructive, action: deleteHistory)
+                Button(String(localized: "Cancel"), role: .cancel) {}
+            } message: {
+                Text(viewModel.historyDeletionMessage)
             }
         }
         .alert(
@@ -110,8 +117,9 @@ struct AccountView: View {
                 email: viewModel.email,
                 initials: viewModel.initials
             )
+            // No sheet while a deletion may still have a failure to show.
             premiumCard
-                .disabled(viewModel.isDeletingAccount)
+                .disabled(viewModel.isDeletingAccount || viewModel.isDeletingHistory)
             historyCard
                 .disabled(viewModel.isDeletingAccount)
             VStack(spacing: 12) {
@@ -120,7 +128,7 @@ struct AccountView: View {
                     .accessibilityIdentifier("accountSignOutButton")
                 deleteButton
             }
-            .disabled(viewModel.isDeletingAccount)
+            .disabled(viewModel.isDeletingAccount || viewModel.isDeletingHistory)
         }
     }
 
@@ -137,7 +145,10 @@ struct AccountView: View {
                 get: { viewModel.isSavingHistory },
                 set: { viewModel.setSavingHistory($0) }
             ),
-            usage: viewModel.historyUsageText
+            usage: viewModel.historyUsageText,
+            canDelete: viewModel.canDeleteHistory,
+            isDeleting: viewModel.isDeletingHistory,
+            onDelete: { isConfirmingHistoryDeletion = true }
         )
     }
 
@@ -171,18 +182,26 @@ struct AccountView: View {
         }
     }
 
+    private func deleteHistory() {
+        Task {
+            if await viewModel.deleteHistory() {
+                announce(String(localized: "Saved paths deleted. \(viewModel.historyUsageText)"))
+            }
+        }
+    }
+
     private func deleteAccount() {
         Task {
             // The user stays on this tab, which now shows the guest content.
             if await viewModel.deleteAccount() {
-                announceDeletion()
+                announce(String(localized: "Account deleted"))
             }
         }
     }
 
     /// High priority, so that the change of the screen does not cut it off.
-    private func announceDeletion() {
-        var announcement = AttributedString(String(localized: "Account deleted"))
+    private func announce(_ message: String) {
+        var announcement = AttributedString(message)
         announcement.accessibilitySpeechAnnouncementPriority = .high
         AccessibilityNotification.Announcement(announcement).post()
     }

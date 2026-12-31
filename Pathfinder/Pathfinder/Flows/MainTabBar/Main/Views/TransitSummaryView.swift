@@ -12,6 +12,8 @@ struct TransitSummaryView: View {
     let route: TravelRoute
     let onRetry: () -> Void
     let onOpenInAppleMaps: () -> Void
+    /// A saved journey, whose times are not current.
+    var isSaved = false
 
     @State private var isExpanded = false
 
@@ -28,7 +30,9 @@ struct TransitSummaryView: View {
             if !transit.legs.isEmpty {
                 legSequence(transit)
             }
-            if transit.isTimetableOnly {
+            if isSaved {
+                note(String(localized: "Times are from when the path was saved."))
+            } else if transit.isTimetableOnly {
                 note(String(localized: "Times are from the timetable."))
             }
             if !transit.legs.isEmpty {
@@ -54,7 +58,8 @@ struct TransitSummaryView: View {
                 Text(times)
                     .font(.headline)
             }
-            switch transit.departure {
+            // How long ago it was saved says nothing about departures now.
+            switch isSaved ? nil : transit.departure {
             case .later(let wait):
                 Label(String(localized: "Leaves in \(wait)"), systemImage: "clock")
                     .font(.subheadline.bold())
@@ -71,6 +76,11 @@ struct TransitSummaryView: View {
             }
             if let transfers = transit.transfers {
                 note(transfers)
+            }
+            if isSaved {
+                Button(String(localized: "Find current departures"), action: onRetry)
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("findCurrentDeparturesButton")
             }
         }
     }

@@ -155,8 +155,8 @@ final class AppRootViewTests: XCTestCase {
         let shown = await hosted.waitUntil {
             guard hosted.tabBarController == nil, hosted.visibleNavigationTitles.isEmpty else { return false }
             let text = hosted.recognizedText()
-            return text.contains("Your paths, saved") && text.contains("Continue with Apple")
-                && text.contains("Continue with Google") && !text.contains("Continue as guest")
+            return text.contains("Your paths, saved") && text.contains("Continue with Google")
+                && !text.contains("Continue with Apple") && !text.contains("Continue as guest")
         }
 
         XCTAssertTrue(shown, "Text on screen: \(hosted.recognizedText())", file: file, line: line)

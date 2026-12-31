@@ -14,7 +14,6 @@ typealias GoogleProviding = CredentialProviding & ReauthenticationCredentialProv
 final class FirebaseAuthenticationService: AuthenticationServicing {
     private let session: any AuthSessionProviding
     private let google: any GoogleProviding
-    private let apple: any CredentialProviding
     private let userStore: any UserStoring
     private let logger = Logger(subsystem: "Pet.Pathfinder.Pathfinder", category: "Authentication")
     private var isDeletingAccount = false
@@ -22,12 +21,10 @@ final class FirebaseAuthenticationService: AuthenticationServicing {
     init(
         session: any AuthSessionProviding,
         google: any GoogleProviding,
-        apple: any CredentialProviding,
         userStore: any UserStoring
     ) {
         self.session = session
         self.google = google
-        self.apple = apple
         self.userStore = userStore
     }
 
@@ -38,7 +35,7 @@ final class FirebaseAuthenticationService: AuthenticationServicing {
     func signIn(with provider: AuthenticationProvider) async throws -> AuthenticatedUser {
         do {
             guard !isDeletingAccount else { throw AuthenticationError.cancelled }
-            let credential = try await credential(from: provider)
+            let credential = try await google.credential()
             // A deletion may have started while the sheet was open.
             guard !isDeletingAccount else { throw AuthenticationError.cancelled }
             let user = try await session.signIn(with: credential).user
@@ -63,41 +60,25 @@ final class FirebaseAuthenticationService: AuthenticationServicing {
     func deleteAccount() async throws {
         guard !isDeletingAccount else { throw AuthenticationError.cancelled }
         guard let current = session.currentSession else { throw AuthenticationError.unknown }
-        // Apple comes first because its token can only be revoked with a fresh code.
-        guard let provider = [AuthenticationProvider.apple, .google].first(where: current.providers.contains)
-        else { throw AuthenticationError.unknown }
+        // Without a linked Google account there is no way to confirm the user.
+        guard current.providers.contains(.google) else { throw AuthenticationError.unknown }
 
         // Also stops `recordActivity()` from recreating the document.
         isDeletingAccount = true
-        defer { isDeletingAccount = false }
+        defer {
+            isDeletingAccount = false
+            userStore.endDeletion(userID: current.user.id)
+        }
 
         do {
-            var appleCredential: ProviderCredential?
-            if provider == .apple {
-                // The system sheet cannot switch accounts and yields the code to revoke.
-                let credential = try await apple.credential()
-                try await session.reauthenticate(with: credential)
-                appleCredential = credential
-            } else {
-                try await reauthenticateWithGoogle(hint: current.googleEmail ?? current.user.email)
-            }
+            try await reauthenticateWithGoogle(hint: current.googleEmail ?? current.user.email)
             try await userStore.delete(userID: current.user.id)
-            if case let .apple(_, _, _, authorizationCode) = appleCredential {
-                await revokeAppleToken(authorizationCode)
-            }
             try await session.deleteUser(id: current.user.id)
         } catch {
             throw report(error, operation: "Account deletion")
         }
 
-        endGoogleSession(isLinked: current.providers.contains(.google))
-    }
-
-    private func credential(from provider: AuthenticationProvider) async throws -> ProviderCredential {
-        switch provider {
-        case .google: try await google.credential()
-        case .apple: try await apple.credential()
-        }
+        endGoogleSession()
     }
 
     /// Shows the sheet only when the saved session cannot confirm the account.
@@ -117,26 +98,8 @@ final class FirebaseAuthenticationService: AuthenticationServicing {
         try await session.reauthenticate(with: credential)
     }
 
-    /// A failure does not stop the deletion: the stored data is already gone,
-    /// and a revocation setup problem must not keep the user from leaving.
-    private func revokeAppleToken(_ authorizationCode: String?) async {
-        guard let authorizationCode else {
-            logger.error("Apple token not revoked: no authorization code")
-            return
-        }
-        do {
-            try await session.revokeAppleToken(authorizationCode: authorizationCode)
-        } catch {
-            log(error as NSError, operation: "Apple token revocation")
-        }
-    }
-
     /// Not awaited: the account is already gone and the request is unbounded.
-    private func endGoogleSession(isLinked: Bool) {
-        guard isLinked else {
-            google.signOut()
-            return
-        }
+    private func endGoogleSession() {
         Task {
             do {
                 try await google.disconnect()
@@ -166,10 +129,7 @@ final class FirebaseAuthenticationService: AuthenticationServicing {
 
     func recordActivity() {
         guard !isDeletingAccount, let current = session.currentSession else { return }
-        // With several linked providers the last used one is unknown here,
-        // so the stored value is left untouched.
-        let provider = current.providers.count == 1 ? current.providers.first : nil
-        userStore.saveActivity(of: current.user, provider: provider)
+        userStore.saveActivity(of: current.user, provider: current.providers.first)
     }
 
     func handle(_ url: URL) -> Bool {

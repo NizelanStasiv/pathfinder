@@ -106,11 +106,9 @@ final class FakeSessionProvider: AuthSessionProviding {
     var reauthenticationError: (any Error)?
     /// Used up first, one per call; `nil` lets that call succeed.
     var reauthenticationErrorQueue: [(any Error)?] = []
-    var revocationError: (any Error)?
     var deletionError: (any Error)?
     var signOutError: (any Error)?
     private(set) var reauthenticationCredentials: [ProviderCredential] = []
-    private(set) var revokedCodes: [String] = []
 
     func reauthenticate(with credential: ProviderCredential) async throws {
         log.calls.append("reauthenticate")
@@ -120,12 +118,6 @@ final class FakeSessionProvider: AuthSessionProviding {
             return
         }
         if let reauthenticationError { throw reauthenticationError }
-    }
-
-    func revokeAppleToken(authorizationCode: String) async throws {
-        log.calls.append("revokeAppleToken")
-        revokedCodes.append(authorizationCode)
-        if let revocationError { throw revocationError }
     }
 
     private(set) var deletedUserIDs: [String] = []
@@ -219,6 +211,11 @@ final class FakeUserStore: UserStoring {
     var deletionError: (any Error)?
     let deletionGate = Gate()
     private(set) var deletedUserIDs: [String] = []
+    private(set) var endedDeletions: [String] = []
+
+    func endDeletion(userID: String) {
+        endedDeletions.append(userID)
+    }
 
     func delete(userID: String) async throws {
         log.calls.append("deleteDocument")

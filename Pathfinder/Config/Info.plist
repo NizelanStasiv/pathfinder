@@ -21,6 +21,6 @@
 		<string>Pathfinder needs your precise location to start routes from the right place.</string>
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Pathfinder uses your location to show you on the map and to build routes from where you are.</string>
+	<string>Pathfinder uses your location to show you on the map and to build routes from where you are. If you turn on path history, your routes are saved to your account.</string>
 </dict>
 </plist>

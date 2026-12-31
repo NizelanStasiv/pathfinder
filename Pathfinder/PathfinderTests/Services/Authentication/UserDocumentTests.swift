@@ -8,12 +8,12 @@ final class UserDocumentTests: XCTestCase {
     private let empty = AuthenticatedUser.stub(displayName: nil, email: nil, photoURL: nil, createdAt: nil)
 
     func testSignInFields_fullUser_containsEveryValue() {
-        let fields = UserDocument.signInFields(for: .stub(), provider: .apple)
+        let fields = UserDocument.signInFields(for: .stub(), provider: .google)
 
         XCTAssertEqual(fields["displayName"] as? String, "Ada")
         XCTAssertEqual(fields["email"] as? String, "ada@example.com")
         XCTAssertEqual(fields["photoURL"] as? String, "https://example.com/ada.png")
-        XCTAssertEqual(fields["provider"] as? String, "apple")
+        XCTAssertEqual(fields["provider"] as? String, "google")
         XCTAssertEqual(fields["createdAt"] as? Timestamp, Timestamp(date: Date(timeIntervalSince1970: 1_000)))
         XCTAssertTrue(fields["lastActiveAt"] is FieldValue)
     }
@@ -53,8 +53,8 @@ final class UserDocumentTests: XCTestCase {
     }
 
     func testSignInAndActivityFields_neverOverwriteThePlan() {
-        XCTAssertNil(UserDocument.signInFields(for: .stub(), provider: .apple)[UserDocument.premiumField])
-        XCTAssertNil(UserDocument.activityFields(for: .stub(), provider: .apple)[UserDocument.premiumField])
+        XCTAssertNil(UserDocument.signInFields(for: .stub(), provider: .google)[UserDocument.premiumField])
+        XCTAssertNil(UserDocument.activityFields(for: .stub(), provider: .google)[UserDocument.premiumField])
     }
 
     func testPremiumPlan_withoutTheField_isNil() throws {
@@ -84,10 +84,9 @@ final class UserDocumentTests: XCTestCase {
     }
 
     func testProviderValuesAndRequiredFields_matchFirestoreRules() throws {
-        XCTAssertEqual(
-            Set(AuthenticationProvider.allCases.map(\.rawValue)),
-            try rulesList(after: #"data\.provider in \["#)
-        )
+        let providers = AuthenticationProvider.allCases.map(\.rawValue)
+        XCTAssertEqual(providers, ["google"])
+        XCTAssertTrue(try rulesText().contains("data.provider == 'google'"))
         XCTAssertEqual(try rulesList(after: #"hasAll\(\["#), ["lastActiveAt"])
         XCTAssertEqual(UserDocument.collection, "users")
     }
