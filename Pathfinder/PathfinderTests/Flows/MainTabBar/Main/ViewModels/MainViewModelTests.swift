@@ -537,6 +537,85 @@ final class MainViewModelRoutingTests: XCTestCase {
         XCTAssertEqual(routes.calls[1], .init(origin: .work, destination: .work, mode: .driving))
     }
 
+    // MARK: - Showing the whole route
+
+    func testCanShowRoute_isFalseWithoutALoadedRoute() async {
+        XCTAssertFalse(viewModel.canShowRoute, "idle")
+        viewModel.setDestination(.work)
+        XCTAssertEqual(viewModel.routeState, .waitingForLocation)
+        XCTAssertFalse(viewModel.canShowRoute, "waiting")
+        await fix()
+        XCTAssertEqual(viewModel.routeState, .loading)
+        XCTAssertFalse(viewModel.canShowRoute, "loading")
+
+        await answer(0, .failure(RouteError.network))
+
+        XCTAssertEqual(viewModel.routeState, .failed(.network))
+        XCTAssertFalse(viewModel.canShowRoute, "failed")
+    }
+
+    func testCanShowRoute_followsTheLiveRoute() async {
+        await fix()
+        viewModel.setDestination(.work)
+        await answer(0, .success(route()))
+        XCTAssertTrue(viewModel.canShowRoute)
+
+        viewModel.selectTravelMode(.driving)
+        XCTAssertFalse(viewModel.canShowRoute, "A mode change is loading")
+        await answer(1, .success(route(.driving)))
+        XCTAssertTrue(viewModel.canShowRoute)
+
+        viewModel.clearDestination()
+        XCTAssertFalse(viewModel.canShowRoute, "cleared")
+    }
+
+    func testRouteWithoutALine_cannotBeShown() async {
+        await fix()
+        applyCamera()
+        viewModel.setDestination(.work)
+        await answer(0, .success(TravelRoute(mode: .walking, geometry: [.home], duration: 1, distance: 0)))
+
+        XCTAssertFalse(viewModel.canShowRoute)
+        viewModel.showRoute()
+        XCTAssertNil(viewModel.cameraCommand)
+    }
+
+    func testShowRoute_sendsANewFitEachTimeWithoutRequest() async throws {
+        await fix()
+        viewModel.setDestination(.work)
+        await answer(0, .success(route()))
+        let first = try XCTUnwrap(viewModel.cameraCommand)
+
+        viewModel.showRoute()
+        let second = try XCTUnwrap(viewModel.cameraCommand)
+        XCTAssertEqual(second.target, .fit(viewModel.routeLine))
+        XCTAssertNotEqual(second.id, first.id)
+
+        viewModel.cameraCommandApplied(second.id)
+        XCTAssertNil(viewModel.cameraCommand)
+        viewModel.showRoute()
+        let third = try XCTUnwrap(viewModel.cameraCommand)
+        XCTAssertEqual(third.target, .fit([.home, .work]))
+        XCTAssertNotEqual(third.id, second.id)
+
+        XCTAssertEqual(viewModel.routeState, .loaded(route()))
+        XCTAssertEqual(routes.calls.count, 1)
+    }
+
+    func testLocateUserAndShowRoute_replaceEachOther() async {
+        await fix()
+        viewModel.setDestination(.work)
+        await answer(0, .success(route()))
+
+        viewModel.showRoute()
+        viewModel.locateUser()
+        XCTAssertEqual(viewModel.cameraCommand?.target, .followUser)
+        viewModel.showRoute()
+        XCTAssertEqual(viewModel.cameraCommand?.target, .fit([.home, .work]))
+        viewModel.locateUser()
+        XCTAssertEqual(viewModel.cameraCommand?.target, .followUser)
+    }
+
     func testInitWithServices_passesKeepAliveAndProviderToOfflineMaps() {
         let keepAlive = FakeDownloadKeepAlive()
         let offline = FakeOfflineMapProvider()

@@ -7,32 +7,21 @@
 
 import FirebaseAuth
 import Foundation
-import os
 
 struct FirebaseAuthSessionProvider: AuthSessionProviding {
     private let auth: Auth
-    private let logger = Logger(subsystem: "Pet.Pathfinder.Pathfinder", category: "Authentication")
 
     init(auth: Auth = Auth.auth()) {
         self.auth = auth
     }
 
     var currentSession: AuthSession? {
-        auth.currentUser.map { session(for: $0, fallbackName: nil) }
+        auth.currentUser.map { session(for: $0) }
     }
 
     func signIn(with credential: ProviderCredential) async throws -> AuthSession {
-        var appleName: String?
-        if case let .apple(_, _, fullName, _) = credential {
-            appleName = fullName.flatMap(Self.displayName(from:))
-        }
-
         let user = try await auth.signIn(with: firebaseCredential(for: credential)).user
-        if let appleName, user.displayName?.isEmpty != false {
-            // Not awaited: sign-in has already succeeded.
-            Task { await saveDisplayName(appleName, for: user) }
-        }
-        return session(for: user, fallbackName: appleName)
+        return session(for: user)
     }
 
     func reauthenticate(with credential: ProviderCredential) async throws {
@@ -52,12 +41,6 @@ struct FirebaseAuthSessionProvider: AuthSessionProviding {
             }
         }
         guard reauthenticatedID == expectedID else { throw AuthenticationError.accountMismatch }
-    }
-
-    func revokeAppleToken(authorizationCode: String) async throws {
-        // The SDK never completes this call when nobody is signed in.
-        _ = try signedInUser()
-        try await auth.revokeToken(withAuthorizationCode: authorizationCode)
     }
 
     func deleteUser(id: String) async throws {
@@ -80,39 +63,20 @@ struct FirebaseAuthSessionProvider: AuthSessionProviding {
         switch credential {
         case let .google(idToken, accessToken):
             GoogleAuthProvider.credential(withIDToken: idToken, accessToken: accessToken)
-        case let .apple(idToken, rawNonce, fullName, _):
-            OAuthProvider.appleCredential(
-                withIDToken: idToken,
-                rawNonce: rawNonce,
-                fullName: fullName
-            )
         }
     }
 
-    /// Apple sends the name only once, so it is kept on the account as well.
-    private func saveDisplayName(_ name: String, for user: User) async {
-        let request = user.createProfileChangeRequest()
-        request.displayName = name
-        do {
-            try await request.commitChanges()
-        } catch {
-            let error = error as NSError
-            logger.error("Profile update failed: \(error.domain, privacy: .public) \(error.code)")
-        }
-    }
-
-    private func session(for user: User, fallbackName: String?) -> AuthSession {
+    private func session(for user: User) -> AuthSession {
         let providers = user.providerData.compactMap { info -> AuthenticationProvider? in
             switch info.providerID {
             case "google.com": .google
-            case "apple.com": .apple
             default: nil
             }
         }
         return AuthSession(
             user: AuthenticatedUser(
                 id: user.uid,
-                displayName: user.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackName,
+                displayName: user.displayName.flatMap { $0.isEmpty ? nil : $0 },
                 email: user.email,
                 photoURL: user.photoURL,
                 createdAt: user.metadata.creationDate
@@ -120,10 +84,5 @@ struct FirebaseAuthSessionProvider: AuthSessionProviding {
             providers: providers,
             googleEmail: user.providerData.first { $0.providerID == "google.com" }?.email
         )
-    }
-
-    private static func displayName(from components: PersonNameComponents) -> String? {
-        let name = PersonNameComponentsFormatter().string(from: components)
-        return name.isEmpty ? nil : name
     }
 }

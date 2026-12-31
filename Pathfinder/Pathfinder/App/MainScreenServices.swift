@@ -20,4 +20,5 @@ struct MainScreenServices {
     var mapRendering: MapRendering = .placeholder
     var downloadKeepAlive: any DownloadKeepingAlive = InertDownloadKeepAlive()
     var routeHistoryStore: any RouteHistoryStoring = InertRouteHistoryStore()
+    var routeHistoryPreferences = RouteHistoryPreferences()
 }

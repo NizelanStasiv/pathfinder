@@ -11,10 +11,12 @@ import os
 struct FirestoreUserStore: UserStoring {
     private let database: Firestore
     private let logger = Logger(subsystem: "Pet.Pathfinder.Pathfinder", category: "UserStore")
+    private let gate: RouteHistoryWriteGate
     private static let deletionTimeout = Duration.seconds(10)
 
-    init(database: Firestore = Firestore.firestore()) {
+    init(database: Firestore = Firestore.firestore(), gate: RouteHistoryWriteGate = .shared) {
         self.database = database
+        self.gate = gate
     }
 
     func saveSignIn(of user: AuthenticatedUser, provider: AuthenticationProvider) {
@@ -29,9 +31,15 @@ struct FirestoreUserStore: UserStoring {
         let database = database
         let document = database.collection(UserDocument.collection).document(userID)
 
-        // A save still queued from earlier must not recreate the document.
-        try await BoundedCompletion.wait(timeout: Self.deletionTimeout) { finish in
-            database.waitForPendingWrites(completion: finish)
+        // Subcollections outlive their document, so the paths go first. This
+        // also waits for queued saves, which must not recreate the document.
+        gate.beginAccountDeletion(of: userID)
+        do {
+            try await FirestoreRouteHistoryEraser(database: database).eraseAll(for: userID)
+        } catch {
+            let error = error as NSError
+            logger.error("Path removal failed: \(error.domain, privacy: .public) \(error.code)")
+            throw error
         }
         // Unlike a plain delete, a transaction is never queued while offline.
         try await BoundedCompletion.wait(timeout: Self.deletionTimeout) { finish in
@@ -40,6 +48,10 @@ struct FirestoreUserStore: UserStoring {
                 return nil
             }, completion: { _, error in finish(error) })
         }
+    }
+
+    func endDeletion(userID: String) {
+        gate.endAccountDeletion(of: userID)
     }
 
     private func merge(_ fields: [String: Any], userID: String) {

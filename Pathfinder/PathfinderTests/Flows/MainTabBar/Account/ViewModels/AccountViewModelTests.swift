@@ -388,7 +388,7 @@ final class AccountViewModelHistoryTests: XCTestCase {
         XCTAssertEqual(viewModel.historyUsage, .loaded(RouteHistoryUsage(count: 2, sizeInBytes: 2)))
     }
 
-    func testAccountDeletion_clearsHistoryOfThatUser() async {
+    func testAccountDeletion_clearsThePreferenceOfThatUserOnly() async {
         store.enabledUsers = ["user-1", "user-2"]
         store.usageByUser["user-1"] = RouteHistoryUsage(count: 3, sizeInBytes: 3)
         let viewModel = makeViewModel()
@@ -397,25 +397,15 @@ final class AccountViewModelHistoryTests: XCTestCase {
         let deleted = await viewModel.deleteAccount()
 
         XCTAssertTrue(deleted)
-        XCTAssertEqual(store.deletedUserIDs, ["user-1"])
+        XCTAssertEqual(store.clearedUserIDs, ["user-1"])
+        // The paths go with the account, inside the authentication service.
+        XCTAssertEqual(store.deletedUserIDs, [])
         XCTAssertEqual(store.enabledUsers, ["user-2"])
         XCTAssertFalse(viewModel.isSavingHistory)
         XCTAssertEqual(viewModel.historyUsage, .unknown)
     }
 
-    func testAccountDeletion_succeedsWhenClearingFails() async {
-        store.deletionError = CocoaError(.fileWriteNoPermission)
-        let viewModel = makeViewModel()
-
-        let deleted = await viewModel.deleteAccount()
-
-        XCTAssertTrue(deleted)
-        XCTAssertNil(viewModel.user)
-        XCTAssertNil(viewModel.failure)
-        XCTAssertEqual(store.deletedUserIDs, ["user-1"])
-    }
-
-    func testFailedAccountDeletion_keepsHistory() async {
+    func testFailedAccountDeletion_keepsThePreference() async {
         store.enabledUsers = ["user-1"]
         for error in [AuthenticationError.network, .cancelled] {
             service.deleteError = error
@@ -426,6 +416,7 @@ final class AccountViewModelHistoryTests: XCTestCase {
             XCTAssertFalse(deleted)
             XCTAssertTrue(viewModel.isSavingHistory)
         }
+        XCTAssertEqual(store.clearedUserIDs, [])
         XCTAssertEqual(store.deletedUserIDs, [])
     }
 
@@ -453,5 +444,145 @@ final class AccountViewModelHistoryTests: XCTestCase {
         XCTAssertFalse(viewModel.isSavingHistory)
         XCTAssertEqual(store.enabledUsers, ["user-1"])
         XCTAssertEqual(store.deletedUserIDs, [])
+        XCTAssertEqual(store.clearedUserIDs, [])
+    }
+
+    // MARK: - Deleting all paths
+
+    private func loaded(_ count: Int) async -> AccountViewModel {
+        store.usageByUser["user-1"] = RouteHistoryUsage(count: count, sizeInBytes: Int64(count) * 100)
+        let viewModel = makeViewModel()
+        await viewModel.loadHistoryUsage()
+        return viewModel
+    }
+
+    func testDeleteButtonAndMessage_followTheUsage() async {
+        let unknown = makeViewModel()
+        XCTAssertFalse(unknown.canDeleteHistory)
+        XCTAssertEqual(unknown.savedPathCount, 0)
+        XCTAssertEqual(
+            unknown.historyDeletionMessage,
+            "All saved paths will be deleted from your account. This cannot be undone."
+        )
+
+        let cases: [(Int, Bool, String)] = [
+            (0, false, "0 saved paths will be deleted from your account. This cannot be undone."),
+            (1, true, "1 saved path will be deleted from your account. This cannot be undone."),
+            (7, true, "7 saved paths will be deleted from your account. This cannot be undone.")
+        ]
+        for (count, canDelete, message) in cases {
+            let viewModel = await loaded(count)
+
+            XCTAssertEqual(viewModel.savedPathCount, count)
+            XCTAssertEqual(viewModel.canDeleteHistory, canDelete, "\(count)")
+            XCTAssertEqual(viewModel.historyDeletionMessage, message)
+        }
+
+        store.usageError = RouteHistoryError.offline
+        await unknown.loadHistoryUsage()
+        XCTAssertTrue(unknown.canDeleteHistory, "There may be paths that could not be counted")
+        XCTAssertEqual(
+            unknown.historyDeletionMessage,
+            "All saved paths will be deleted from your account. This cannot be undone."
+        )
+    }
+
+    func testDeleteHistory_guest_doesNothing() async {
+        service.currentUser = nil
+        let viewModel = makeViewModel()
+
+        let deleted = await viewModel.deleteHistory()
+
+        XCTAssertFalse(deleted)
+        XCTAssertFalse(viewModel.canDeleteHistory)
+        XCTAssertEqual(store.deletedUserIDs, [])
+    }
+
+    func testDeleteHistory_success_reloadsUsageAndKeepsThePreference() async {
+        store.enabledUsers = ["user-1"]
+        let viewModel = await loaded(3)
+
+        let deleted = await viewModel.deleteHistory()
+
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(store.deletedUserIDs, ["user-1"])
+        XCTAssertEqual(viewModel.historyUsage, .loaded(RouteHistoryUsage()))
+        XCTAssertFalse(viewModel.canDeleteHistory)
+        XCTAssertFalse(viewModel.isDeletingHistory)
+        XCTAssertNil(viewModel.failure)
+        XCTAssertTrue(viewModel.isSavingHistory)
+        XCTAssertEqual(store.clearedUserIDs, [])
+    }
+
+    func testDeleteHistory_failure_showsMessageReloadsUsageAndRetrySucceeds() async {
+        let cases: [(any Error, String)] = [
+            (
+                RouteHistoryError.offline,
+                "Check your internet connection and try again. "
+                    + "Some paths may still be removed once the connection is back."
+            ),
+            (RouteHistoryError.failed, "Something went wrong. Please try again."),
+            (CocoaError(.fileReadUnknown), "Something went wrong. Please try again.")
+        ]
+        for (error, message) in cases {
+            let viewModel = await loaded(3)
+            store.deletionError = error
+            let requests = store.usageRequests.count
+
+            let deleted = await viewModel.deleteHistory()
+
+            XCTAssertFalse(deleted)
+            XCTAssertEqual(viewModel.failure, .init(title: "Couldn't delete saved paths", message: message))
+            XCTAssertEqual(store.usageRequests.count, requests + 1, "Some paths may be gone")
+            XCTAssertFalse(viewModel.isDeletingHistory)
+            XCTAssertTrue(viewModel.canDeleteHistory)
+
+            store.deletionError = nil
+            let retried = await viewModel.deleteHistory()
+            XCTAssertTrue(retried)
+            XCTAssertNil(viewModel.failure)
+        }
+    }
+
+    func testDeleteHistory_whileRunning_blocksSecondCallSignOutAndAccountDeletion() async {
+        let viewModel = await loaded(3)
+        let reached = expectation(description: "removal running")
+        store.deleteAllGate.onReached = { reached.fulfill() }
+        let first = Task { await viewModel.deleteHistory() }
+        await fulfillment(of: [reached], timeout: 5)
+        store.deleteAllGate.onReached = nil
+        XCTAssertTrue(viewModel.isDeletingHistory)
+        XCTAssertFalse(viewModel.canDeleteHistory)
+
+        let second = await viewModel.deleteHistory()
+        let signedOut = viewModel.signOut()
+        let accountDeleted = await viewModel.deleteAccount()
+
+        XCTAssertFalse(second)
+        XCTAssertFalse(signedOut)
+        XCTAssertFalse(accountDeleted)
+        XCTAssertEqual(store.deletedUserIDs, ["user-1"])
+        XCTAssertEqual(service.signOutCount, 0)
+        XCTAssertEqual(service.deleteCount, 0)
+        store.deleteAllGate.open()
+        let deleted = await first.value
+        XCTAssertTrue(deleted)
+        XCTAssertFalse(viewModel.isDeletingHistory)
+    }
+
+    func testDeleteHistory_duringAccountDeletion_isIgnored() async {
+        let viewModel = await loaded(3)
+        let reached = expectation(description: "deletion running")
+        service.deletionGate.onReached = { reached.fulfill() }
+        let deletion = Task { await viewModel.deleteAccount() }
+        await fulfillment(of: [reached], timeout: 5)
+
+        let deleted = await viewModel.deleteHistory()
+
+        XCTAssertFalse(deleted)
+        XCTAssertFalse(viewModel.canDeleteHistory)
+        XCTAssertEqual(store.deletedUserIDs, [])
+        service.deletionGate.open()
+        _ = await deletion.value
     }
 }

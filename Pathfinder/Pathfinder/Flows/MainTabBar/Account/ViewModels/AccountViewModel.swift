@@ -30,6 +30,7 @@ final class AccountViewModel {
     private(set) var isDeletingAccount = false
     private(set) var failure: Failure?
     private(set) var isSavingHistory = false
+    private(set) var isDeletingHistory = false
     private(set) var historyUsage = HistoryUsage.unknown
 
     private let authenticationService: any AuthenticationServicing
@@ -67,6 +68,27 @@ final class AccountViewModel {
         case .loaded(let usage):
             Self.text(for: usage)
         }
+    }
+
+    /// The number of saved paths, zero while it is not known.
+    var savedPathCount: Int {
+        guard case .loaded(let usage) = historyUsage else { return 0 }
+        return usage.count
+    }
+
+    /// Also offered when the usage could not be read, as there may be paths.
+    var canDeleteHistory: Bool {
+        user != nil && (savedPathCount > 0 || historyUsage == .unavailable)
+            && !isDeletingHistory && !isDeletingAccount
+    }
+
+    var historyDeletionMessage: String {
+        guard case .loaded = historyUsage else {
+            return String(localized: "All saved paths will be deleted from your account. This cannot be undone.")
+        }
+        return savedPathCount == 1
+            ? String(localized: "1 saved path will be deleted from your account. This cannot be undone.")
+            : String(localized: "\(savedPathCount) saved paths will be deleted from your account. This cannot be undone.")
     }
 
     init(
@@ -114,10 +136,33 @@ final class AccountViewModel {
         isSavingHistory = isEnabled
     }
 
+    /// Removes every saved path, then reads the usage again. Returns `true` on success.
+    @discardableResult
+    func deleteHistory() async -> Bool {
+        guard !isDeletingHistory, !isDeletingAccount, let userID = user?.id else { return false }
+        isDeletingHistory = true
+        failure = nil
+        defer { isDeletingHistory = false }
+
+        var isDeleted = false
+        do {
+            try await routeHistoryStore.deleteAll(for: userID)
+            isDeleted = true
+        } catch {
+            let message = (error as? RouteHistoryError) == .offline
+                ? String(localized: "Check your internet connection and try again. Some paths may still be removed once the connection is back.")
+                : String(localized: "Something went wrong. Please try again.")
+            failure = Failure(title: String(localized: "Couldn't delete saved paths"), message: message)
+        }
+        // Also after a failure, which may have removed some of them.
+        await loadHistoryUsage()
+        return isDeleted
+    }
+
     /// Returns `true` when the user signed out.
     @discardableResult
     func signOut() -> Bool {
-        guard !isDeletingAccount else { return false }
+        guard !isDeletingAccount, !isDeletingHistory else { return false }
         failure = nil
 
         do {
@@ -135,7 +180,7 @@ final class AccountViewModel {
     /// deletion is running does nothing.
     @discardableResult
     func deleteAccount() async -> Bool {
-        guard !isDeletingAccount else { return false }
+        guard !isDeletingAccount, !isDeletingHistory else { return false }
         isDeletingAccount = true
         failure = nil
         defer { isDeletingAccount = false }
@@ -145,8 +190,8 @@ final class AccountViewModel {
         do {
             try await authenticationService.deleteAccount()
             if let userID {
-                // The account is gone, so a failure here is not reported. The store logs it.
-                try? await routeHistoryStore.deleteAll(for: userID)
+                // The paths went with the account; only the local choice is left.
+                routeHistoryStore.clearPreference(for: userID)
             }
             refresh()
             return true

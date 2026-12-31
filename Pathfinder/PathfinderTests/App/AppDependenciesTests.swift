@@ -70,6 +70,34 @@ final class AppDependenciesTests: XCTestCase {
         XCTAssertNil(dependencies.appearanceSettings.isDarkModeEnabled)
     }
 
+    func testMake_sampleHistory_needsInertServicesAndStaysAwayFromFirebase() {
+        let sample = AppDependencies.make(environment: [:], arguments: ["-useInertServices", "-useSampleHistory"])
+        let withoutInert = AppDependencies.make(
+            environment: ["XCTestConfigurationFilePath": "/tmp/x"],
+            arguments: ["-useSampleHistory"]
+        )
+
+        XCTAssertTrue(sample.authenticationService is SampleAuthenticationService)
+        XCTAssertTrue(sample.routeHistoryStore is SampleRouteHistoryStore)
+        XCTAssertTrue(sample.routeProvider is InertRouteProvider)
+        XCTAssertEqual(sample.mapRendering, .placeholder)
+        XCTAssertTrue(withoutInert.routeHistoryStore is InertRouteHistoryStore)
+        XCTAssertNil(FirebaseApp.app())
+    }
+
+    func testMake_undecidedHistory_fakesLocationAndRouteAndLeavesSavingUnchosen() {
+        let sample = AppDependencies.make(
+            environment: [:],
+            arguments: ["-useInertServices", "-useSampleHistory", "-undecidedHistory"]
+        )
+
+        XCTAssertTrue(sample.routeProvider is SampleRouteProvider)
+        XCTAssertTrue(sample.locationProvider is SampleLocationProvider)
+        XCTAssertFalse(sample.routeHistoryStore.hasChosenSaving(for: "any"))
+        XCTAssertFalse(sample.routeHistoryStore.isSavingEnabled(for: "any"))
+        XCTAssertNil(FirebaseApp.app())
+    }
+
     func testMainScreenServices_forwardsDependencies() {
         let route = FakeRouteProvider()
         let offline = FakeOfflineMapProvider()
@@ -77,6 +105,7 @@ final class AppDependenciesTests: XCTestCase {
         let opener = FakeTransitOpener()
         let keepAlive = FakeDownloadKeepAlive()
         let history = FakeRouteHistoryStore()
+        let preferences = RouteHistoryPreferences()
         let services = AppDependencies(
             authenticationService: InertAuthenticationService(),
             routeProvider: route,
@@ -85,7 +114,8 @@ final class AppDependenciesTests: XCTestCase {
             transitDirectionsOpener: opener,
             mapRendering: .mapbox,
             downloadKeepAlive: keepAlive,
-            routeHistoryStore: history
+            routeHistoryStore: history,
+            routeHistoryPreferences: preferences
         ).mainScreenServices
 
         XCTAssertTrue(services.routeProvider as AnyObject === route)
@@ -95,6 +125,7 @@ final class AppDependenciesTests: XCTestCase {
         XCTAssertEqual(services.mapRendering, .mapbox)
         XCTAssertTrue(services.downloadKeepAlive as AnyObject === keepAlive)
         XCTAssertTrue(services.routeHistoryStore as AnyObject === history)
+        XCTAssertTrue(services.routeHistoryPreferences === preferences)
     }
 
     func testInertMainScreenServices_doNothingAndFailSafely() async throws {

@@ -10,7 +10,7 @@ import SwiftUI
 struct AuthenticationView: View {
     @State private var viewModel: AuthenticationViewModel
     @State private var headlineFrame: CGRect = .zero
-    @State private var buttonsFrame: CGRect = .zero
+    @State private var buttonFrame: CGRect = .zero
     @ScaledMetric(relativeTo: .headline) private var backButtonSize: CGFloat = 44
 
     private let onSignedIn: () -> Void
@@ -57,14 +57,14 @@ struct AuthenticationView: View {
         )
     }
 
-    /// Soft fades that keep the text and buttons readable over the map.
+    /// Soft fades that keep the text and button readable over the map.
     /// They follow the content, also when large text makes it scroll.
     private var scrim: some View {
         GeometryReader { proxy in
             let frame = proxy.frame(in: .global)
             ZStack {
                 fade(covering: headlineFrame.maxY - frame.minY, from: .top, in: frame.height)
-                fade(covering: frame.maxY - buttonsFrame.minY, from: .bottom, in: frame.height)
+                fade(covering: frame.maxY - buttonFrame.minY, from: .bottom, in: frame.height)
             }
         }
         .ignoresSafeArea()
@@ -101,7 +101,7 @@ struct AuthenticationView: View {
                         headline
                     }
                     Spacer(minLength: 0)
-                    buttons
+                    googleButton
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 16)
@@ -145,55 +145,26 @@ struct AuthenticationView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { headlineFrame = $0 }
     }
 
-    private var buttons: some View {
-        VStack(spacing: 12) {
-            signInButton(
-                .apple,
-                title: String(localized: "Continue with Apple"),
-                icon: Image(systemName: "apple.logo"),
-                prominence: .primary
-            )
-            .accessibilityIdentifier("authenticationAppleButton")
-            signInButton(
-                .google,
-                title: String(localized: "Continue with Google"),
-                icon: Image(.googleLogo),
-                prominence: .secondary
-            )
-            .accessibilityIdentifier("authenticationGoogleButton")
-        }
-        // Keeps the buttons from stretching across an iPad.
-        .frame(maxWidth: 560)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { buttonsFrame = $0 }
-    }
+    private var googleButton: some View {
+        let isLoading = viewModel.isSigningIn
 
-    private func signInButton(
-        _ provider: AuthenticationProvider,
-        title: String,
-        icon: Image,
-        prominence: OnboardingButtonStyle.Prominence
-    ) -> some View {
-        let isLoading = viewModel.signingInProvider == provider
-
+        // Never disabled, so that the spinner does not dim.
         return Button {
             Task {
-                if await viewModel.signIn(with: provider) {
+                if await viewModel.signIn(with: .google) {
                     onSignedIn()
                 }
             }
         } label: {
-            AuthenticationButtonLabel(
-                title: title,
-                icon: icon,
-                isLoading: isLoading,
-                spinnerColor: prominence == .primary ? .white : Color(.brandDark)
-            )
+            AuthenticationButtonLabel(isLoading: isLoading)
         }
-        .buttonStyle(OnboardingButtonStyle(prominence: prominence))
-        // The loading button stays enabled, so that it does not dim.
-        .disabled(viewModel.isSigningIn && !isLoading)
+        .buttonStyle(OnboardingButtonStyle(prominence: .secondary))
         .allowsHitTesting(!isLoading)
         .accessibilityValue(isLoading ? String(localized: "In progress") : "")
+        .accessibilityIdentifier("authenticationGoogleButton")
+        // Keeps the button from stretching across an iPad.
+        .frame(maxWidth: 560)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { buttonFrame = $0 }
     }
 }
 

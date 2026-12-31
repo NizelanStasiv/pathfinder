@@ -20,6 +20,14 @@ struct RoutePanelView: View {
     let onRetry: () -> Void
     let onOpenInAppleMaps: () -> Void
     let onSetDestinationAtCentre: () -> Void
+    /// Set when the loaded route is a saved path.
+    var savedAt: Date? = nil
+    var isSaveOffered = false
+    var hasSaveFailed = false
+    var canRetrySaving = true
+    var onAcceptSaving: () -> Void = {}
+    var onDeclineSaving: () -> Void = {}
+    var onRetrySaving: () -> Void = {}
 
     static var locationUnavailableMessage: String {
         String(localized: "Your location is not available right now.")
@@ -95,6 +103,12 @@ struct RoutePanelView: View {
 
     private func summary(of route: TravelRoute) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let savedAt {
+                Text(String(localized: "Saved path \u{00B7} \(RouteFormatting.savedDate(savedAt))"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("savedPathDate")
+            }
             Label(RouteFormatting.travelTime(route.duration), systemImage: route.mode.systemImage)
                 .font(.title3.bold())
                 .accessibilityIdentifier("routeDuration")
@@ -102,8 +116,22 @@ struct RoutePanelView: View {
                 Text(RouteFormatting.distance(distance))
                     .foregroundStyle(.secondary)
             }
+            // Above the journey details, so that it is seen without scrolling.
+            RouteSavingRow(
+                isOfferVisible: isSaveOffered,
+                hasFailed: hasSaveFailed,
+                canRetry: canRetrySaving,
+                onAccept: onAcceptSaving,
+                onDecline: onDeclineSaving,
+                onRetry: onRetrySaving
+            )
             if route.mode == .transit {
-                TransitSummaryView(route: route, onRetry: onRetry, onOpenInAppleMaps: onOpenInAppleMaps)
+                TransitSummaryView(
+                    route: route,
+                    onRetry: onRetry,
+                    onOpenInAppleMaps: onOpenInAppleMaps,
+                    isSaved: savedAt != nil
+                )
             }
         }
     }

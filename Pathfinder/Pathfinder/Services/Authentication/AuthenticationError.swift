@@ -5,7 +5,6 @@
 //  Created by MacZone on 29.12.2026.
 //
 
-import AuthenticationServices
 import FirebaseAuth
 import FirebaseFirestore
 import Foundation
@@ -15,7 +14,6 @@ nonisolated enum AuthenticationError: Error, Equatable {
     case cancelled
     case notConfigured
     case network
-    case accountExistsWithDifferentProvider
     /// Re-authentication used another account than the signed-in one.
     case accountMismatch
     case unknown
@@ -34,8 +32,7 @@ nonisolated enum AuthenticationError: Error, Equatable {
 
     private static func map(_ error: NSError) -> AuthenticationError {
         switch (error.domain, error.code) {
-        case (ASAuthorizationError.errorDomain, ASAuthorizationError.Code.canceled.rawValue),
-             (kGIDSignInErrorDomain, GIDSignInError.Code.canceled.rawValue),
+        case (kGIDSignInErrorDomain, GIDSignInError.Code.canceled.rawValue),
              (AuthErrorDomain, AuthErrorCode.webContextCancelled.rawValue),
              (NSURLErrorDomain, NSURLErrorCancelled):
             return .cancelled
@@ -48,9 +45,6 @@ nonisolated enum AuthenticationError: Error, Equatable {
              (FirestoreErrorDomain, FirestoreErrorCode.unavailable.rawValue),
              (FirestoreErrorDomain, FirestoreErrorCode.deadlineExceeded.rawValue):
             return .network
-        case (AuthErrorDomain, AuthErrorCode.accountExistsWithDifferentCredential.rawValue),
-             (AuthErrorDomain, AuthErrorCode.emailAlreadyInUse.rawValue):
-            return .accountExistsWithDifferentProvider
         case (AuthErrorDomain, AuthErrorCode.userMismatch.rawValue):
             return .accountMismatch
         default:

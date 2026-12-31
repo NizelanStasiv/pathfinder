@@ -14,6 +14,8 @@ final class MainViewModel {
     private(set) var travelMode: TravelMode = .walking
     private(set) var destination: GeoPoint?
     private(set) var routeState: RouteState = .idle
+    /// When the shown route was saved, `nil` unless it comes from the history.
+    private(set) var savedPathDate: Date?
     private(set) var location = LocationSnapshot()
     /// `nil` once the view has applied it.
     private(set) var cameraCommand: MapCameraCommand?
@@ -22,6 +24,9 @@ final class MainViewModel {
     private(set) var isLocationUnavailable = false
     /// The style or a source did not load, so the map may be blank.
     private(set) var hasMapLoadingFailed = false
+
+    /// The saving of the live route on the map.
+    let saving: RouteSaving
 
     /// Owned here so that a download outlives its sheet.
     let offlineMaps: OfflineMapsViewModel
@@ -43,14 +48,13 @@ final class MainViewModel {
     private let locationProvider: any LocationProviding
     private let transitDirectionsOpener: any TransitDirectionsOpening
     private let locationTimeout: Duration
-    private let routeHistoryStore: any RouteHistoryStoring
-    /// `nil` for a guest. Read at the moment of saving.
+    /// `nil` for a guest.
     private let currentUserID: () -> String?
     /// One per chosen destination, so that a new mode or a retry replaces the entry.
     @ObservationIgnored private var destinationID = UUID()
-    /// The last queued save. Each one waits for the one before it.
-    @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var hasCheckedAccessOnOpen = false
+    /// Whose history the shown saved path comes from.
+    @ObservationIgnored private var savedPathUserID: String?
 
     var title: String {
         model.title
@@ -65,6 +69,12 @@ final class MainViewModel {
     /// Every drawn point, for the camera to fit.
     var routeLine: [GeoPoint] {
         routeSegments.flatMap(\.points)
+    }
+
+    /// `true` with a loaded route that has a drawn line, live or saved.
+    var canShowRoute: Bool {
+        // Unlike `routeLine`, this copies no points.
+        !routeSegments.isEmpty
     }
 
     var isLocationBlocked: Bool {
@@ -87,8 +97,8 @@ final class MainViewModel {
         self.locationProvider = locationProvider
         self.transitDirectionsOpener = transitDirectionsOpener
         self.locationTimeout = locationTimeout
-        self.routeHistoryStore = routeHistoryStore
         self.currentUserID = currentUserID
+        saving = RouteSaving(store: routeHistoryStore, currentUserID: currentUserID)
         offlineMaps = OfflineMapsViewModel(provider: offlineMapProvider, keepAlive: downloadKeepAlive)
     }
 
@@ -205,6 +215,32 @@ final class MainViewModel {
         transitDirectionsOpener.openTransitDirections(to: destination)
     }
 
+    /// Shows a saved path as it is, without requesting or saving it again.
+    func showSavedRoute(_ entry: RouteHistoryEntry) {
+        routeTask?.cancel()
+        routeTask = nil
+        routeRequest += 1
+        stopLocationWait()
+        // The first fix must not move the camera away from the path.
+        isInitialCameraSettled = true
+        destination = entry.destination
+        // A later request must not overwrite the saved entry.
+        destinationID = UUID()
+        travelMode = entry.route.mode
+        savedPathDate = entry.savedAt
+        savedPathUserID = currentUserID()
+        saving.hide()
+        routeState = .loaded(entry.route)
+        showRoute()
+    }
+
+    /// The user is not observable, so call this when it may have changed.
+    /// A saved path never stays on the map for anyone but its owner.
+    func clearSavedRouteOfPreviousUser() {
+        guard savedPathDate != nil, currentUserID() != savedPathUserID else { return }
+        clearDestination()
+    }
+
     /// No route can be built without the user's location.
     private func askForAccessIfMissing() {
         switch location.authorization {
@@ -217,21 +253,13 @@ final class MainViewModel {
         }
     }
 
-    /// Never delays the route. A failure is logged by the store and not shown.
-    private func save(_ route: TravelRoute) {
-        guard let destination, let userID = currentUserID() else { return }
-        let previous = saveTask
-        saveTask = Task { [routeHistoryStore, destinationID] in
-            await previous?.value
-            try? await routeHistoryStore.save(route, id: destinationID, destination: destination, for: userID)
-        }
-    }
-
     /// Replaces any running request.
     private func requestRoute() {
         routeTask?.cancel()
         routeTask = nil
         routeRequest += 1
+        savedPathDate = nil
+        saving.hide()
         defer { updateLocationWait() }
 
         guard let destination else {
@@ -284,10 +312,10 @@ final class MainViewModel {
         switch result {
         case .success(let route):
             routeState = .loaded(route)
-            if !routeLine.isEmpty {
-                moveCamera(to: .fit(routeLine))
+            showRoute()
+            if let destination {
+                saving.show(route, id: destinationID, destination: destination)
             }
-            save(route)
         case .failure(.cancelled):
             // Nobody replaced this request, so the user must be able to retry.
             routeState = .failed(.unknown)
@@ -297,6 +325,13 @@ final class MainViewModel {
     }
 
     // MARK: - Camera
+
+    /// Fits the whole drawn route. Does nothing without one.
+    func showRoute() {
+        let line = routeLine
+        guard !line.isEmpty else { return }
+        moveCamera(to: .fit(line))
+    }
 
     func cameraCommandApplied(_ id: MapCameraCommand.ID) {
         guard cameraCommand?.id == id else { return }

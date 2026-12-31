@@ -36,6 +36,28 @@ final class HostedView {
         return switches(in: window)
     }
 
+    /// Visible and content heights of the scroll views on screen.
+    var scrollViewHeights: [(visible: CGFloat, content: CGFloat)] {
+        func scrollViews(in view: UIView) -> [UIScrollView] {
+            ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+        }
+        return scrollViews(in: window).map { ($0.bounds.height, $0.contentSize.height) }
+    }
+
+    /// Names of the custom actions of each accessibility element. SwiftUI only
+    /// builds these elements while accessibility is in use.
+    var accessibilityActionNames: [[String]] {
+        func actions(of object: NSObject) -> [[String]] {
+            let own = (object.accessibilityCustomActions ?? []).map(\.name)
+            var children = object.accessibilityElements as? [NSObject] ?? []
+            if children.isEmpty {
+                children = (object as? UIView)?.subviews ?? []
+            }
+            return (own.isEmpty ? [] : [own]) + children.flatMap(actions)
+        }
+        return actions(of: window)
+    }
+
     /// The style the hosting controller resolved, after `preferredColorScheme`.
     var interfaceStyle: UIUserInterfaceStyle? {
         window.rootViewController?.traitCollection.userInterfaceStyle

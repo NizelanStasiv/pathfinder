@@ -19,6 +19,7 @@ struct AppDependencies {
     var downloadKeepAlive: any DownloadKeepingAlive = InertDownloadKeepAlive()
     var routeHistoryStore: any RouteHistoryStoring = InertRouteHistoryStore()
     var appearanceSettings = AppearanceSettings()
+    var routeHistoryPreferences = RouteHistoryPreferences()
 
     var mainScreenServices: MainScreenServices {
         MainScreenServices(
@@ -28,7 +29,8 @@ struct AppDependencies {
             transitDirectionsOpener: transitDirectionsOpener,
             mapRendering: mapRendering,
             downloadKeepAlive: downloadKeepAlive,
-            routeHistoryStore: routeHistoryStore
+            routeHistoryStore: routeHistoryStore,
+            routeHistoryPreferences: routeHistoryPreferences
         )
     }
 
@@ -42,6 +44,15 @@ struct AppDependencies {
         let requestsInertServices = arguments.contains("-useInertServices")
         #else
         let requestsInertServices = false
+        #endif
+
+        #if DEBUG
+        if requestsInertServices, arguments.contains("-useSampleHistory") {
+            return sample(
+                showsMap: arguments.contains("-useMapboxMap"),
+                isUndecided: arguments.contains("-undecidedHistory")
+            )
+        }
         #endif
 
         // Tests and previews must never reach the production project.
@@ -69,7 +80,6 @@ struct AppDependencies {
             authenticationService: FirebaseAuthenticationService(
                 session: FirebaseAuthSessionProvider(),
                 google: GoogleCredentialProvider(clientID: FirebaseApp.app()?.options.clientID),
-                apple: AppleCredentialProvider(),
                 userStore: FirestoreUserStore()
             ),
             routeProvider: RouteProvider(
@@ -81,8 +91,9 @@ struct AppDependencies {
             transitDirectionsOpener: AppleMapsTransitDirectionsOpener(),
             mapRendering: .mapbox,
             downloadKeepAlive: UIKitDownloadKeepAlive(),
-            routeHistoryStore: FileRouteHistoryStore(),
-            appearanceSettings: AppearanceSettings(defaults: .standard)
+            routeHistoryStore: FirestoreRouteHistoryStore(),
+            appearanceSettings: AppearanceSettings(defaults: .standard),
+            routeHistoryPreferences: RouteHistoryPreferences(defaults: .standard)
         )
     }
 }

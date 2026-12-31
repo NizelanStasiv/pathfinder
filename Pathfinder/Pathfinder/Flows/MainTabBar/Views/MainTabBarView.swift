@@ -51,7 +51,12 @@ struct MainTabBarView: View {
                     services: mainScreenServices,
                     currentUserID: { [authenticationService] in authenticationService.currentUser?.id }
                 ),
-                mapRendering: mainScreenServices.mapRendering
+                mapRendering: mainScreenServices.mapRendering,
+                historyViewModel: RouteHistoryViewModel(
+                    store: mainScreenServices.routeHistoryStore,
+                    currentUserID: { [authenticationService] in authenticationService.currentUser?.id },
+                    preferences: mainScreenServices.routeHistoryPreferences
+                )
             )
         case .account:
             AccountView(
