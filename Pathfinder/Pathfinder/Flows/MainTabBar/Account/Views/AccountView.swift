@@ -12,6 +12,8 @@ struct AccountView: View {
     @State private var isConfirmingDeletion = false
     @State private var isShowingSubscription = false
     @State private var isConfirmingHistoryDeletion = false
+    @State private var containerSize: CGSize = .zero
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private let onSignedOut: () -> Void
     private let onLogin: () -> Void
@@ -37,12 +39,14 @@ struct AccountView: View {
                     }
                 }
                 // Keeps the content from stretching across an iPad.
-                .frame(maxWidth: 560)
+                .frame(maxWidth: usesTwoColumns ? 960 : 560)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // The scroll view's size does not depend on the number of columns.
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
             .background(Color(.systemGroupedBackground))
             // The container makes the identifier discoverable and keeps
             // any child elements visible to VoiceOver and UI tests.
@@ -97,39 +101,81 @@ struct AccountView: View {
         )
     }
 
+    /// Large text needs the whole width for each card.
+    nonisolated static func usesTwoColumns(containerSize: CGSize, dynamicTypeSize: DynamicTypeSize) -> Bool {
+        containerSize.isWideWindow && !dynamicTypeSize.isAccessibilitySize
+    }
+
+    private var usesTwoColumns: Bool {
+        Self.usesTwoColumns(containerSize: containerSize, dynamicTypeSize: dynamicTypeSize)
+    }
+
+    /// Side by side or stacked. The first column keeps its identity, while the
+    /// history card moves between it and the second one.
+    private var columnsLayout: AnyLayout {
+        usesTwoColumns
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+            : AnyLayout(VStackLayout(spacing: 24))
+    }
+
     private var guestContent: some View {
-        VStack(spacing: 24) {
-            Text(String(localized: "Sign in to look back at the history of your paths."))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(String(localized: "Log in or sign up"), action: onLogin)
-                .buttonStyle(OnboardingButtonStyle(prominence: .primary))
-                .accessibilityIdentifier("accountLoginButton")
-            premiumCard
-            historyCard
+        columnsLayout {
+            VStack(spacing: 24) {
+                Text(String(localized: "Sign in to look back at the history of your paths."))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(String(localized: "Log in or sign up"), action: onLogin)
+                    .buttonStyle(OnboardingButtonStyle(prominence: .primary))
+                    .accessibilityIdentifier("accountLoginButton")
+                premiumCard
+                if !usesTwoColumns {
+                    historyCard
+                }
+            }
+            .frame(maxWidth: .infinity)
+            // VoiceOver finishes one column before the next.
+            .accessibilityElement(children: .contain)
+            if usesTwoColumns {
+                historyCard
+                    .accessibilityElement(children: .contain)
+            }
         }
     }
 
     private var signedInContent: some View {
-        VStack(spacing: 24) {
-            AccountProfileCard(
-                displayName: viewModel.displayName,
-                email: viewModel.email,
-                initials: viewModel.initials
-            )
-            // No sheet while a deletion may still have a failure to show.
-            premiumCard
+        columnsLayout {
+            VStack(spacing: 24) {
+                AccountProfileCard(
+                    displayName: viewModel.displayName,
+                    email: viewModel.email,
+                    initials: viewModel.initials
+                )
+                // No sheet while a deletion may still have a failure to show.
+                premiumCard
+                    .disabled(viewModel.isDeletingAccount || viewModel.isDeletingHistory)
+                if !usesTwoColumns {
+                    signedInHistoryCard
+                }
+                VStack(spacing: 12) {
+                    Button(String(localized: "Sign out"), action: signOut)
+                        .buttonStyle(OnboardingButtonStyle(prominence: .secondary))
+                        .accessibilityIdentifier("accountSignOutButton")
+                    deleteButton
+                }
                 .disabled(viewModel.isDeletingAccount || viewModel.isDeletingHistory)
-            historyCard
-                .disabled(viewModel.isDeletingAccount)
-            VStack(spacing: 12) {
-                Button(String(localized: "Sign out"), action: signOut)
-                    .buttonStyle(OnboardingButtonStyle(prominence: .secondary))
-                    .accessibilityIdentifier("accountSignOutButton")
-                deleteButton
             }
-            .disabled(viewModel.isDeletingAccount || viewModel.isDeletingHistory)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .contain)
+            if usesTwoColumns {
+                signedInHistoryCard
+                    .accessibilityElement(children: .contain)
+            }
         }
+    }
+
+    private var signedInHistoryCard: some View {
+        historyCard
+            .disabled(viewModel.isDeletingAccount)
     }
 
     private var premiumCard: some View {

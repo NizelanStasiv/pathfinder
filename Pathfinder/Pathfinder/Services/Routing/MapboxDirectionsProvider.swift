@@ -13,46 +13,79 @@ struct MapboxDirectionsProvider: RouteProviding {
     private static let timeout: TimeInterval = 15
 
     private let session: any HTTPDataLoading
-    private let accessToken: String?
+    private let tokens: any MapboxTokenProviding
 
     /// The default session is ephemeral so that no URL is cached on disk.
     init(
         session: any HTTPDataLoading = URLSession(configuration: .ephemeral),
-        accessToken: String? = Bundle.main.object(forInfoDictionaryKey: "MBXAccessToken") as? String
+        tokens: any MapboxTokenProviding
     ) {
         self.session = session
-        self.accessToken = accessToken
+        self.tokens = tokens
     }
 
     func route(from origin: GeoPoint, to destination: GeoPoint, mode: TravelMode) async throws -> TravelRoute {
-        let request = try request(from: origin, to: destination, mode: mode)
+        let profile = try Self.profile(for: mode)
+        guard origin.isValid, destination.isValid else { throw RouteError.invalidRequest }
+
         do {
             try Task.checkCancellation()
-            let (data, response) = try await session.load(request)
-            try Task.checkCancellation()
+            let token = try await tokens.token()
+            var (data, response) = try await load(profile, from: origin, to: destination, token: token)
+            // The cached token may have been rotated: one retry with a new one.
+            if Self.isRejection(response),
+               let newToken = try? await tokens.token(replacing: token),
+               newToken != token {
+                (data, response) = try await load(profile, from: origin, to: destination, token: newToken)
+            }
             return try await Self.parse(data, response: response, mode: mode)
         } catch {
-            throw Task.isCancelled ? RouteError.cancelled : RouteError(error)
+            throw Task.isCancelled ? RouteError.cancelled : Self.routeError(error)
         }
     }
 
-    private func request(from origin: GeoPoint, to destination: GeoPoint, mode: TravelMode) throws -> URLRequest {
-        guard let token = accessToken?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !token.isEmpty,
-              !token.contains("$(")
-        else {
-            throw RouteError.notConfigured
-        }
-        guard origin.isValid, destination.isValid else { throw RouteError.invalidRequest }
+    private func load(
+        _ profile: String,
+        from origin: GeoPoint,
+        to destination: GeoPoint,
+        token: String
+    ) async throws -> (Data, URLResponse) {
+        let request = try request(profile, from: origin, to: destination, token: token)
+        try Task.checkCancellation()
+        let reply = try await session.load(request)
+        try Task.checkCancellation()
+        return reply
+    }
 
+    private static func profile(for mode: TravelMode) throws -> String {
         // driving-traffic takes live traffic into account.
-        let profile: String
         switch mode {
-        case .walking: profile = "walking"
-        case .driving: profile = "driving-traffic"
+        case .walking: "walking"
+        case .driving: "driving-traffic"
         case .transit: throw RouteError.transitUnavailable
         }
+    }
 
+    private static func isRejection(_ response: URLResponse) -> Bool {
+        let status = (response as? HTTPURLResponse)?.statusCode
+        return status == 401 || status == 403
+    }
+
+    private static func routeError(_ error: any Error) -> RouteError {
+        switch error as? MapboxTokenError {
+        case .cancelled: .cancelled
+        case .network: .network
+        case .notConfigured: .notConfigured
+        case nil: RouteError(error)
+        }
+    }
+
+    private func request(
+        _ profile: String,
+        from origin: GeoPoint,
+        to destination: GeoPoint,
+        token: String
+    ) throws -> URLRequest {
         // String(format:) without a locale always uses a decimal point.
         let coordinates = [origin, destination]
             .map { String(format: "%.6f,%.6f", $0.longitude, $0.latitude) }

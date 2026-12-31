@@ -10,6 +10,8 @@ import SwiftUI
 struct OfflineMapsView: View {
     @Bindable var viewModel: OfflineMapsViewModel
     let onSelect: (OfflineMapRegion) -> Void
+    /// `false` while there is no map to take the area from.
+    var isMapAvailable = true
 
     @State private var regionToDelete: OfflineMapRegion?
     @Environment(\.dismiss) private var dismiss
@@ -72,7 +74,7 @@ struct OfflineMapsView: View {
                 if let area = viewModel.estimatedArea {
                     LabeledContent(String(localized: "Estimated area"), value: RouteFormatting.area(area))
                 }
-                if let problem = viewModel.areaProblem {
+                if let problem = areaProblem {
                     Text(problem)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -80,13 +82,17 @@ struct OfflineMapsView: View {
                 Button(String(localized: "Download"), systemImage: "arrow.down.circle") {
                     viewModel.download()
                 }
-                .disabled(!viewModel.canDownload)
+                .disabled(!isMapAvailable || !viewModel.canDownload)
                 .accessibilityIdentifier("downloadAreaButton")
             }
             if let errorMessage = viewModel.errorMessage {
                 errorLabel(errorMessage)
             }
         }
+    }
+
+    private var areaProblem: String? {
+        isMapAvailable ? viewModel.areaProblem : String(localized: "The map is not available yet.")
     }
 
     private func errorLabel(_ message: String) -> some View {

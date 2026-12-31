@@ -53,6 +53,36 @@ final class RoutePanelViewTests: XCTestCase {
         XCTAssertFalse(shown().contains("Retry"), shown())
     }
 
+    func testMapUnavailable_hidesOnlyTheHintWithoutDestination() async throws {
+        for (destination, isMapAvailable, expected) in [
+            (nil, true, "Touch and hold"),
+            (nil, false, "Anchor"),
+            (GeoPoint.work, false, "Allow location access")
+        ] as [(GeoPoint?, Bool, String)] {
+            hosted?.tearDown()
+            // The anchor shows that the screen was drawn when the panel is empty.
+            let hosted = try HostedView(VStack {
+                Text(verbatim: "Anchor")
+                RoutePanelView(
+                    destination: destination,
+                    state: destination == nil ? .idle : .waitingForLocation,
+                    mode: .walking,
+                    isLocationBlocked: destination != nil,
+                    isLocationUnavailable: false,
+                    isMapAvailable: isMapAvailable,
+                    onClear: {}, onRetry: {}, onOpenInAppleMaps: {}, onSetDestinationAtCentre: {}
+                )
+            })
+            self.hosted = hosted
+            func shown() -> String { hosted.recognizedText().replacingOccurrences(of: "\n", with: " ") }
+
+            let found = await hosted.waitUntil { shown().contains(expected) }
+
+            XCTAssertTrue(found, shown())
+            XCTAssertEqual(shown().contains("Touch and hold"), destination == nil && isMapAvailable, shown())
+        }
+    }
+
     func testRestricted_doesNotAskToAllowAccess() async throws {
         let restricted = try await text(restricted: true, expecting: "restricted on this device")
         XCTAssertFalse(restricted.contains("Allow location access"), restricted)

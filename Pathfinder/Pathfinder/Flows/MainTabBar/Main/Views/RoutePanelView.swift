@@ -7,7 +7,8 @@
 
 import SwiftUI
 
-/// A hint without a destination, otherwise the state of the route to it.
+/// A hint without a destination, otherwise the state of the route to it. Empty
+/// without a destination and a map.
 struct RoutePanelView: View {
     let destination: GeoPoint?
     let state: RouteState
@@ -16,6 +17,8 @@ struct RoutePanelView: View {
     let isLocationUnavailable: Bool
     /// Access is blocked in a way that the user may be unable to change.
     var isLocationRestricted = false
+    /// The hint and its action need a map to touch.
+    var isMapAvailable = true
     let onClear: () -> Void
     let onRetry: () -> Void
     let onOpenInAppleMaps: () -> Void
@@ -35,16 +38,7 @@ struct RoutePanelView: View {
     }
 
     var body: some View {
-        if destination == nil {
-            Label(String(localized: "Touch and hold the map to choose a destination."), systemImage: "hand.tap")
-                .font(.subheadline)
-                .overlayCard()
-                .accessibilityElement(children: .combine)
-                .accessibilityAction(
-                    named: String(localized: "Set destination at map centre"),
-                    onSetDestinationAtCentre
-                )
-        } else {
+        if destination != nil {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top) {
                     content
@@ -55,6 +49,15 @@ struct RoutePanelView: View {
             .overlayCard()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("routePanel")
+        } else if isMapAvailable {
+            Label(String(localized: "Touch and hold the map to choose a destination."), systemImage: "hand.tap")
+                .font(.subheadline)
+                .overlayCard()
+                .accessibilityElement(children: .combine)
+                .accessibilityAction(
+                    named: String(localized: "Set destination at map centre"),
+                    onSetDestinationAtCentre
+                )
         }
     }
 

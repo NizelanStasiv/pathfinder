@@ -33,22 +33,22 @@ final class AccountUITests: XCTestCase {
         for round in 1...2 {
             app.buttons["accountLoginButton"].tap()
             XCTAssertTrue(app.descendants(matching: .any)["authenticationScreen"].waitForExistence(timeout: 10))
-            XCTAssertTrue(app.tabBars.firstMatch.waitForNonExistence(timeout: 10))
+            assertNoTabs(in: app)
 
             app.buttons["authenticationBackButton"].tap()
 
             XCTAssertTrue(app.buttons["accountLoginButton"].waitForExistence(timeout: 10), "round \(round)")
-            XCTAssertTrue(app.tabBars.buttons["Account"].isSelected, "round \(round)")
+            XCTAssertTrue(tabButton("Account", in: app).isSelected, "round \(round)")
             XCTAssertTrue(app.staticTexts["Sign in to look back at the history of your paths."].exists)
             XCTAssertFalse(app.buttons["accountSignOutButton"].exists)
             XCTAssertFalse(app.descendants(matching: .any)["onboardingScreen"].exists)
         }
         attachScreenshot("account-after-back")
 
-        app.tabBars.buttons["Main"].tap()
+        tabButton("Main", in: app).tap()
 
         XCTAssertTrue(app.descendants(matching: .any)["mainScreen"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.tabBars.buttons["Main"].isSelected)
+        XCTAssertTrue(tabButton("Main", in: app).isSelected)
         XCTAssertTrue(app.buttons["accountLoginButton"].waitForNonExistence(timeout: 10))
     }
 
@@ -106,7 +106,7 @@ final class AccountUITests: XCTestCase {
             app.scrollViews.firstMatch.swipeUp()
         }
         guest.tap()
-        let tab = app.tabBars.buttons["Account"]
+        let tab = tabButton("Account", in: app)
         XCTAssertTrue(tab.waitForExistence(timeout: 10))
         tab.tap()
         XCTAssertTrue(app.buttons["accountLoginButton"].waitForExistence(timeout: 10))

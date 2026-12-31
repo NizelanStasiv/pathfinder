@@ -24,7 +24,7 @@ final class OfflineMapsViewModel {
 
     private let provider: any OfflineMapProviding
     private let keepAlive: any DownloadKeepingAlive
-    @ObservationIgnored private var isSheetOpen = false
+    @ObservationIgnored private(set) var isSheetOpen = false
     @ObservationIgnored private var downloadTask: Task<Void, Never>?
     /// Identifies the newest download, so a cancelled one cannot touch it.
     @ObservationIgnored private var downloadNumber = 0

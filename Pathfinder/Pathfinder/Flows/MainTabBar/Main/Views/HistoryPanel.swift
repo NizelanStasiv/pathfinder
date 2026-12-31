@@ -20,6 +20,7 @@ struct HistoryPanel: View {
     /// The visible limit that hides older paths, `nil` while none are hidden.
     var hiddenBeyond: Int?
     var onShowSubscription: () -> Void = {}
+    var maxWidth: CGFloat = 560
 
     @State private var errorHeight: CGFloat = 0
 
@@ -33,7 +34,7 @@ struct HistoryPanel: View {
                 list
             }
         }
-        .frame(maxWidth: 560)
+        .frame(maxWidth: maxWidth)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         .clipShape(RoundedRectangle(cornerRadius: 20))
     }

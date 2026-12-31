@@ -22,7 +22,7 @@ final class OnboardingLaunchUITests: XCTestCase {
     func testLaunch_showsOnboardingWithoutTabBar() throws {
         let app = launch()
 
-        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        assertNoTabs(in: app)
         XCTAssertFalse(app.descendants(matching: .any)["authenticationScreen"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["mainScreen"].exists)
     }
@@ -54,7 +54,13 @@ final class OnboardingLaunchUITests: XCTestCase {
         XCTAssertEqual(login.width, guest.width, accuracy: 1)
         XCTAssertEqual(login.height, guest.height, accuracy: 1)
         XCTAssertGreaterThanOrEqual(login.height, 54)
-        XCTAssertEqual(login.width, window.width - 48, accuracy: 1)
+        // The centred title gives the width of the content area. It is the whole
+        // window, unless a system column at the side takes part of it.
+        let contentWidth = 2 * (title.midX - window.minX)
+        let sideInset = window.width - contentWidth
+        XCTAssertTrue(abs(sideInset) < 1 || (70...90).contains(sideInset), "side inset \(sideInset)")
+        XCTAssertEqual(login.minX, window.minX + 24, accuracy: 1)
+        XCTAssertEqual(login.width, contentWidth - 48, accuracy: 1)
     }
 
     @MainActor
@@ -172,7 +178,8 @@ final class OnboardingLaunchUITests: XCTestCase {
 
     @MainActor
     private func sendToBackgroundAndReturn(_ app: XCUIApplication) {
-        XCUIDevice.shared.press(.home)
+        // Not the Home button: pressing it does nothing on some screen shapes.
+        XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
         let left = expectation(
             for: NSPredicate { _, _ in app.state != .runningForeground },
             evaluatedWith: nil
@@ -239,7 +246,7 @@ final class OnboardingLaunchUITests: XCTestCase {
     private func assertAuthentication(in app: XCUIApplication) {
         XCTAssertTrue(app.descendants(matching: .any)["authenticationScreen"].waitForExistence(timeout: 10))
         XCTAssertFalse(loginButton(in: app).exists)
-        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        assertNoTabs(in: app)
     }
 
     @MainActor

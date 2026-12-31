@@ -10,6 +10,8 @@ import SwiftUI
 /// Chooses between the Mapbox map and a placeholder that stays offline.
 struct MainMapView: View {
     let rendering: MapRendering
+    /// Read only when rendering with Mapbox.
+    let tokenState: MapTokenViewModel.State
     let destination: GeoPoint?
     let routeSegments: [RouteSegment]
     let showsUserLocation: Bool
@@ -27,7 +29,7 @@ struct MainMapView: View {
 
     var body: some View {
         switch rendering {
-        case .mapbox:
+        case .mapbox where tokenState == .available:
             MapboxMapView(
                 destination: destination,
                 routeSegments: routeSegments,
@@ -44,13 +46,33 @@ struct MainMapView: View {
                 onStyleLoad: onStyleLoad
             )
             .ignoresSafeArea()
+        case .mapbox:
+            pendingMap
         case .placeholder:
             placeholder
         }
     }
 
-    private var placeholder: some View {
+    /// Stands in until there is a token.
+    private var pendingMap: some View {
+        ZStack {
+            background
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+            if tokenState == .loading {
+                ProgressView()
+                    .accessibilityLabel(String(localized: "Loading map"))
+                    .accessibilityIdentifier("mapLoadingIndicator")
+            }
+        }
+    }
+
+    private var background: Color {
         Color(.secondarySystemBackground)
+    }
+
+    private var placeholder: some View {
+        background
             #if DEBUG
             // UI tests choose a fixed destination without a real map.
             .onLongPressGesture {

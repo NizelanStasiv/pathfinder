@@ -13,8 +13,7 @@ struct MainView: View {
     @State private var history: RouteHistoryViewModel
     @State private var isOfflineMapsPresented = false
     @State private var isShowingSubscription = false
-    @State private var containerHeight: CGFloat = 0
-    @State private var containerWidth: CGFloat = 0
+    @State private var containerSize: CGSize = .zero
     @State private var topHeight: CGFloat = 0
     @State private var bottomHeight: CGFloat = 0
     @State private var attributionHeight: CGFloat = 0
@@ -57,6 +56,7 @@ struct MainView: View {
             .toolbarVisibility(.hidden, for: .navigationBar)
         }
         .task { await viewModel.observeLocation() }
+        .modifier(MapTokenLoading(isRequired: mapRendering == .mapbox, mapToken: viewModel.mapToken))
         .task(id: history.streamID) { await history.observe() }
         .onAppear {
             history.refreshUser()
@@ -95,6 +95,11 @@ struct MainView: View {
                 AccessibilityNotification.Announcement(announcement).post()
             }
         }
+        .onChange(of: viewModel.mapToken.state) { _, _ in
+            if let mapTokenError {
+                AccessibilityNotification.Announcement(MapTokenNoticeView.message(for: mapTokenError)).post()
+            }
+        }
         .onChange(of: viewModel.saving.hasFailed) { _, hasFailed in
             if hasFailed {
                 AccessibilityNotification.Announcement(RouteSavingRow.failureMessage).post()
@@ -122,11 +127,16 @@ struct MainView: View {
             makeViewModel: makeSubscriptionViewModel,
             onLogin: onLogin
         )
-        .sheet(isPresented: $isOfflineMapsPresented) {
-            OfflineMapsView(viewModel: viewModel.offlineMaps) { region in
-                viewModel.showRegion(region)
-                isOfflineMapsPresented = false
-            }
+        // A download may have fetched the token that the map lacks.
+        .sheet(isPresented: $isOfflineMapsPresented, onDismiss: { viewModel.mapToken.refresh() }) {
+            OfflineMapsView(
+                viewModel: viewModel.offlineMaps,
+                onSelect: { region in
+                    viewModel.showRegion(region)
+                    isOfflineMapsPresented = false
+                },
+                isMapAvailable: isMapAvailable
+            )
         }
         .alert(locationAlertTitle, isPresented: $viewModel.isLocationAlertPresented) {
             if isLocationRestricted {
@@ -155,6 +165,17 @@ struct MainView: View {
         )
     }
 
+    /// The placeholder stands in for a map, so it counts as one.
+    private var isMapAvailable: Bool {
+        mapRendering == .placeholder || viewModel.mapToken.state == .available
+    }
+
+    /// `nil` without a failure, and always with the placeholder.
+    private var mapTokenError: MapboxTokenError? {
+        guard mapRendering == .mapbox, case .failed(let error) = viewModel.mapToken.state else { return nil }
+        return error
+    }
+
     private var isLocationRestricted: Bool {
         viewModel.location.authorization == .restricted
     }
@@ -174,6 +195,7 @@ struct MainView: View {
     private var map: some View {
         MainMapView(
             rendering: mapRendering,
+            tokenState: viewModel.mapToken.state,
             destination: viewModel.destination,
             routeSegments: viewModel.routeSegments,
             showsUserLocation: viewModel.location.authorization == .authorized,
@@ -195,13 +217,13 @@ struct MainView: View {
     private var overlays: some View {
         ZStack(alignment: .topTrailing) {
             bottomOverlay
-                // In a short window the panel is docked at the side, so that
-                // the map stays visible next to it.
-                .frame(maxWidth: isPanelBesideButtons ? dockedPanelWidth : .infinity)
+                // In a short or wide window the panel is docked at the side,
+                // so that the map stays visible next to it.
+                .frame(maxWidth: layout.isPanelDocked ? layout.dockedPanelWidth : .infinity)
                 .frame(
                     maxWidth: .infinity,
                     maxHeight: .infinity,
-                    alignment: isPanelBesideButtons ? .bottomLeading : .bottom
+                    alignment: layout.isPanelDocked ? .bottomLeading : .bottom
                 )
             MapControlButtons(
                 downloadProgress: viewModel.offlineMaps.downloadProgress,
@@ -219,36 +241,24 @@ struct MainView: View {
         .padding(.top, topHeight + 8)
         // The available size, even if the content asks for more.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .bottom)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: {
-            containerWidth = $0.width
-            containerHeight = $0.height
-        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
         .accessibilityHidden(history.isPresented)
     }
 
-    /// `true` where the map controls and the panel do not fit one above the
-    /// other. The container's size does not depend on this, so it cannot oscillate.
-    private var isPanelBesideButtons: Bool {
-        containerHeight > 0 && (verticalSizeClass == .compact || containerHeight < 450)
-    }
-
-    /// Under half of the width, but not too narrow to read in a small window.
-    private var dockedPanelWidth: CGFloat {
-        let controls = MapControlButtons.buttonSize + 8
-        let narrowest = min(260, max(containerWidth - 24 - controls, 0))
-        return max(min(containerWidth * 0.45, 380), narrowest)
+    private var layout: MainOverlayLayout {
+        MainOverlayLayout(containerSize: containerSize, isVerticallyCompact: verticalSizeClass == .compact)
     }
 
     /// What the overlays cover, measured from the safe area: the map adds it to
     /// its own safe area and keeps the camera and its ornaments inside.
     private var mapInsets: EdgeInsets {
-        guard isPanelBesideButtons else {
+        guard layout.isPanelDocked else {
             return EdgeInsets(top: topHeight, leading: 0, bottom: bottomHeight, trailing: 0)
         }
         return EdgeInsets(
             top: topHeight,
             // Up to the panel's trailing edge, past the horizontal padding.
-            leading: 12 + dockedPanelWidth,
+            leading: 12 + layout.dockedPanelWidth,
             bottom: 0,
             trailing: 12 + MapControlButtons.buttonSize
         )
@@ -322,7 +332,7 @@ struct MainView: View {
             entries: history.entries,
             hasError: history.hasStreamError,
             isRetrying: history.isRetrying,
-            maxHeight: containerHeight * 0.5,
+            maxHeight: layout.historyMaxHeight,
             onSelect: { entry in
                 history.close()
                 viewModel.showSavedRoute(entry)
@@ -334,7 +344,8 @@ struct MainView: View {
             onShowSubscription: {
                 history.close()
                 isShowingSubscription = true
-            }
+            },
+            maxWidth: layout.historyMaxWidth
         )
     }
 
@@ -371,11 +382,14 @@ struct MainView: View {
     private var panels: some View {
         // The attribution below takes its share of the same limit.
         let attribution = showsTransitRoute ? attributionHeight + 8 : 0
-        // A short window gives the panel all the room below the top bar, as 45%
-        // of it would hide most of the content.
-        let limit = isPanelBesideButtons ? containerHeight - topHeight - 16 : containerHeight * 0.45
+        let limit = layout.panelHeightLimit(topHeight: topHeight)
         return BoundedScrollView(maxHeight: max(limit - attribution, 0)) {
             VStack(spacing: 8) {
+                if let mapTokenError {
+                    MapTokenNoticeView(error: mapTokenError) {
+                        Task { await viewModel.mapToken.load() }
+                    }
+                }
                 if viewModel.hasMapLoadingFailed {
                     MapNoticeView()
                 }
@@ -387,6 +401,7 @@ struct MainView: View {
                     isLocationBlocked: viewModel.isLocationBlocked,
                     isLocationUnavailable: viewModel.isLocationUnavailable,
                     isLocationRestricted: isLocationRestricted,
+                    isMapAvailable: isMapAvailable,
                     onClear: { viewModel.clearDestination() },
                     onRetry: { viewModel.retryRoute() },
                     onOpenInAppleMaps: { viewModel.openInAppleMaps() },
@@ -408,6 +423,29 @@ struct MainView: View {
     private func openSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         openURL(url)
+    }
+}
+
+/// Loads the token whenever the screen appears and the scene becomes active
+/// again, so that a failed or cancelled load runs again.
+private struct MapTokenLoading: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
+
+    let isRequired: Bool
+    let mapToken: MapTokenViewModel
+
+    func body(content: Content) -> some View {
+        content
+            .task { await load() }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                Task { await load() }
+            }
+    }
+
+    private func load() async {
+        guard isRequired else { return }
+        await mapToken.load()
     }
 }
 

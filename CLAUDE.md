@@ -104,17 +104,22 @@ Only the orchestrator runs these git steps. Subagents do not commit, push, switc
 - Verify that changes match the original requirements.
 
 ### 3. Testing
-- Delegate test creation and execution to the tester agent.
+- First decide what the change needs:
+  - **Behavior changed** (new or changed logic, state, data, errors, or a bug fix): delegate new or updated tests for that behavior, and their execution, to the tester agent.
+  - **Behavior did not change, but code did** (refactoring, renames, moved code): ask the tester only to run the existing tests in scope. Tests change only if they no longer compile.
+  - **No testable effect** (styling, layout, copy, comments, documentation, agent instructions): do not start the tester. Write the reason in the final report.
+- Existing tests stay as they are unless the change breaks them or makes them wrong. Do not ask for tests to be rewritten, reformatted or extended in places that the task did not change.
 - Limit testing to the changed elements and the adjacent elements that the change can affect, such as parent and child views or views with shared state.
 - Give the tester the list of changed files and elements.
 - Do not request a full test suite run unless the user asks for it. If the tester recommends one, ask the user.
-- Ask the tester to cover:
+- For new or changed behavior that existing tests do not cover, ask the tester to cover what applies:
   - successful scenarios;
   - failure scenarios;
   - edge cases;
-  - regression scenarios for the affected adjacent elements;
+  - regressions in the affected adjacent elements, by running their existing tests;
   - relevant data serialization, repository behavior, error handling, and edge cases, if the data layer changed.
-- Verify that tests were actually executed. If the environment cannot execute them, verify that the tester reported NOT EXECUTED and gave the command to run on a Mac.
+- Inspect the diff of the test files. Every changed test file must have a reason that comes from the task. If it has none, ask the tester to undo its own edit there.
+- If the tester ran, verify that tests were actually executed. If the environment cannot execute them, verify that the tester reported NOT EXECUTED and gave the command to run on a Mac.
 - Inspect test results and relevant test code.
 - Never accept "tests passed" without execution evidence.
 
@@ -136,7 +141,7 @@ Only the orchestrator runs these git steps. Subagents do not commit, push, switc
 ### 5. Fixing issues
 - If the code-reviewer finds valid problems, delegate fixes to developer. Delegate them to backend-specialist only if the problem is in the data layer.
 - If tests are incorrect, delegate test fixes to tester.
-- After production code changes, run the tests for the changed and affected adjacent elements again, if the environment can execute them.
+- After a fix that can affect behavior, run the existing tests for the changed and affected adjacent elements again, if the environment can execute them. Do not ask for new or rewritten tests unless the fix changes behavior that no test covers.
 - Request another review of the changed code.
 - Repeat until critical issues are resolved or explicitly documented.
 - Do not repeat the same fix cycle indefinitely. After 3 unsuccessful attempts, report the blocker.
@@ -145,7 +150,7 @@ Only the orchestrator runs these git steps. Subagents do not commit, push, switc
 Before declaring the task complete:
 - Inspect git diff.
 - Confirm all requested functionality is implemented.
-- Confirm tests were executed, or that they are listed as requiring local verification.
+- Confirm tests were executed, that they are listed as requiring local verification, or that the change needed no tests and the reason is stated.
 - Confirm all critical review findings are resolved.
 - Check that no unrelated files were modified.
 - Report any remaining risks or limitations.
@@ -170,7 +175,7 @@ Always provide:
 
 1. Summary of implemented changes.
 2. Files modified.
-3. Tests executed and their results.
+3. Tests executed and their results, or the reason why no tests were needed.
 4. Code-reviewer findings and their resolution.
 5. Remaining issues or risks.
 6. Requires local verification: skipped builds, tests and simulator checks, with commands. Omit this item if nothing was skipped.

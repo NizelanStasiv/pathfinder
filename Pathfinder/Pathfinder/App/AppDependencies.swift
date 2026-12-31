@@ -21,6 +21,7 @@ struct AppDependencies {
     var appearanceSettings = AppearanceSettings()
     var premiumStatus = PremiumStatus()
     var routeHistoryPreferences = RouteHistoryPreferences()
+    var mapboxTokens: any MapboxTokenProviding = InertMapboxTokenProvider()
 
     var mainScreenServices: MainScreenServices {
         MainScreenServices(
@@ -31,7 +32,8 @@ struct AppDependencies {
             mapRendering: mapRendering,
             downloadKeepAlive: downloadKeepAlive,
             routeHistoryStore: routeHistoryStore,
-            routeHistoryPreferences: routeHistoryPreferences
+            routeHistoryPreferences: routeHistoryPreferences,
+            mapboxTokens: mapboxTokens
         )
     }
 
@@ -78,6 +80,12 @@ struct AppDependencies {
 
         FirebaseApp.configure()
 
+        let mapboxTokens = CachingMapboxTokenProvider(
+            fetcher: RemoteConfigMapboxTokenFetcher(),
+            defaults: .standard
+        )
+        mapboxTokens.prefetch()
+
         return AppDependencies(
             authenticationService: FirebaseAuthenticationService(
                 session: FirebaseAuthSessionProvider(),
@@ -85,10 +93,10 @@ struct AppDependencies {
                 userStore: FirestoreUserStore()
             ),
             routeProvider: RouteProvider(
-                directions: MapboxDirectionsProvider(),
+                directions: MapboxDirectionsProvider(tokens: mapboxTokens),
                 transit: TransitousDirectionsProvider()
             ),
-            offlineMapProvider: MapboxOfflineMapProvider(),
+            offlineMapProvider: MapboxOfflineMapProvider(tokens: mapboxTokens),
             locationProvider: CoreLocationProvider(),
             transitDirectionsOpener: AppleMapsTransitDirectionsOpener(),
             mapRendering: .mapbox,
@@ -96,7 +104,8 @@ struct AppDependencies {
             routeHistoryStore: FirestoreRouteHistoryStore(),
             appearanceSettings: AppearanceSettings(defaults: .standard),
             premiumStatus: PremiumStatus(store: FirestorePremiumStore(), defaults: .standard),
-            routeHistoryPreferences: RouteHistoryPreferences(defaults: .standard)
+            routeHistoryPreferences: RouteHistoryPreferences(defaults: .standard),
+            mapboxTokens: mapboxTokens
         )
     }
 }

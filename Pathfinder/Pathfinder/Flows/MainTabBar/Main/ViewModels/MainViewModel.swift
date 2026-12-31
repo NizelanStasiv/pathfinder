@@ -28,12 +28,17 @@ final class MainViewModel {
     /// The saving of the live route on the map.
     let saving: RouteSaving
 
+    /// The token that the map waits for.
+    let mapToken: MapTokenViewModel
+
     /// Owned here so that a download outlives its sheet.
     let offlineMaps: OfflineMapsViewModel
 
     /// Changes on every camera frame and is read only when the sheet opens.
     @ObservationIgnored private var visibleBounds: OfflineMapBounds?
     @ObservationIgnored private var mapCentre: GeoPoint?
+    /// The offline sheet opened before the map reported any area.
+    @ObservationIgnored private var isAwaitingBounds = false
     @ObservationIgnored private var routeTask: Task<Void, Never>?
     @ObservationIgnored private var locationWaitTask: Task<Void, Never>?
     @ObservationIgnored private var hasStyleFailed = false
@@ -98,7 +103,8 @@ final class MainViewModel {
         locationTimeout: Duration = .seconds(15),
         routeHistoryStore: any RouteHistoryStoring = InertRouteHistoryStore(),
         currentUserID: @escaping () -> String? = { nil },
-        hasWorldwideTransit: @escaping () -> Bool = { true }
+        hasWorldwideTransit: @escaping () -> Bool = { true },
+        mapboxTokens: any MapboxTokenProviding = InertMapboxTokenProvider()
     ) {
         self.model = model
         self.routeProvider = routeProvider
@@ -108,6 +114,7 @@ final class MainViewModel {
         self.currentUserID = currentUserID
         self.hasWorldwideTransit = hasWorldwideTransit
         saving = RouteSaving(store: routeHistoryStore, currentUserID: currentUserID)
+        mapToken = MapTokenViewModel(tokens: mapboxTokens)
         offlineMaps = OfflineMapsViewModel(provider: offlineMapProvider, keepAlive: downloadKeepAlive)
     }
 
@@ -124,7 +131,8 @@ final class MainViewModel {
             downloadKeepAlive: services.downloadKeepAlive,
             routeHistoryStore: services.routeHistoryStore,
             currentUserID: currentUserID,
-            hasWorldwideTransit: hasWorldwideTransit
+            hasWorldwideTransit: hasWorldwideTransit,
+            mapboxTokens: services.mapboxTokens
         )
     }
 
@@ -347,6 +355,8 @@ final class MainViewModel {
 
     private func finish(_ request: Int, with result: Result<TravelRoute, RouteError>) {
         guard request == routeRequest else { return }
+        // A route request may have fetched the token that the map lacks.
+        mapToken.refresh()
         switch result {
         case .success(let route):
             routeState = .loaded(route)
@@ -411,12 +421,18 @@ final class MainViewModel {
 
     func visibleBoundsChanged(_ bounds: OfflineMapBounds) {
         visibleBounds = bounds
+        // The map appeared behind the open sheet. It follows the camera until
+        // the sheet closes, as the first area may precede the camera move.
+        if isAwaitingBounds, offlineMaps.isSheetOpen {
+            offlineMaps.select(bounds)
+        }
     }
 
     /// Call when the offline maps sheet opens.
     func prepareOfflineMaps() {
         offlineMaps.sheetOpened()
         offlineMaps.select(visibleBounds)
+        isAwaitingBounds = visibleBounds == nil
     }
 
     func showRegion(_ region: OfflineMapRegion) {

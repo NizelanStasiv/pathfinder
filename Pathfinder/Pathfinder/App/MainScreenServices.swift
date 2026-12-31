@@ -21,4 +21,5 @@ struct MainScreenServices {
     var downloadKeepAlive: any DownloadKeepingAlive = InertDownloadKeepAlive()
     var routeHistoryStore: any RouteHistoryStoring = InertRouteHistoryStore()
     var routeHistoryPreferences = RouteHistoryPreferences()
+    var mapboxTokens: any MapboxTokenProviding = InertMapboxTokenProvider()
 }

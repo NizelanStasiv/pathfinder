@@ -9,7 +9,7 @@ import SwiftUI
 
 struct MapControlButtons: View {
     /// The width of the column.
-    static let buttonSize: CGFloat = 48
+    nonisolated static let buttonSize: CGFloat = 48
 
     let downloadProgress: Double?
     let hasDownloadFailed: Bool

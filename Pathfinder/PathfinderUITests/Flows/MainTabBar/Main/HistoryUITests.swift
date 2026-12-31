@@ -136,7 +136,7 @@ final class HistoryUITests: XCTestCase {
 
         // Pro shows all 15 sample paths.
         app.buttons["subscriptionCloseButton"].tap()
-        app.tabBars.buttons["Main"].tap()
+        tabButton("Main", in: app).tap()
         openHistory(app)
         let rows = app.buttons.matching(identifier: "historyRow")
         XCTAssertTrue(waitForCount(15, of: rows), "\(rows.count)")
@@ -166,7 +166,7 @@ final class HistoryUITests: XCTestCase {
 
         app.buttons["subscriptionCloseButton"].tap()
         XCTAssertTrue(subscribe.waitForNonExistence(timeout: 10))
-        app.tabBars.buttons["Main"].tap()
+        tabButton("Main", in: app).tap()
         openHistory(app)
         XCTAssertTrue(waitForCount(10, of: rows), "\(rows.count)")
         XCTAssertTrue(app.staticTexts["historyHiddenMessage"].exists)
@@ -175,7 +175,7 @@ final class HistoryUITests: XCTestCase {
 
     @MainActor
     private func openSubscriptionFromAccount(_ app: XCUIApplication) {
-        app.tabBars.buttons["Account"].tap()
+        tabButton("Account", in: app).tap()
         let card = app.buttons["accountPremiumCard"]
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         for _ in 0..<3 where !card.isHittable {
@@ -225,7 +225,7 @@ final class HistoryUITests: XCTestCase {
     @MainActor
     func testDeleteSavedPathsOnAccount_emptiesTheHistory() throws {
         let app = launchSignedIn()
-        app.tabBars.buttons["Account"].tap()
+        tabButton("Account", in: app).tap()
         let delete = app.buttons["accountDeleteHistoryButton"]
         XCTAssertTrue(delete.waitForExistence(timeout: 10))
         for _ in 0..<3 where !delete.isHittable {
@@ -247,7 +247,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 10), .completed)
         attachScreenshot("account-history-deleted")
 
-        app.tabBars.buttons["Main"].tap()
+        tabButton("Main", in: app).tap()
         let history = app.buttons["historyPicker"]
         XCTAssertTrue(history.waitForExistence(timeout: 10))
         let empty = XCTNSPredicateExpectation(
@@ -289,7 +289,9 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(attribution.waitForExistence(timeout: 10))
         let panel = app.descendants(matching: .any).matching(identifier: "routePanel").firstMatch
         let portraitWidth = panel.frame.width
-        XCTAssertGreaterThan(portraitWidth, app.windows.firstMatch.frame.width - 40, "\(panel.frame)")
+        // The content area is the window without a side tab column.
+        let contentWidth = app.windows.firstMatch.frame.width - sideTabColumnWidth(in: app)
+        XCTAssertGreaterThan(portraitWidth, contentWidth - 40, "\(panel.frame), content \(contentWidth)")
 
         // `tearDown` restores portrait, also after a failure.
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -302,8 +304,10 @@ final class HistoryUITests: XCTestCase {
 
         let buttons = ["locateMeButton", "fitRouteButton", "offlineMapsButton"].map { app.buttons[$0] }
         // The panel is docked at the leading side, so the map stays visible.
+        // The top bar pickers span the content area, which a side tab column narrows.
+        let contentMidX = (app.buttons["transportPicker"].frame.minX + app.buttons["historyPicker"].frame.maxX) / 2
         XCTAssertLessThanOrEqual(
-            panel.frame.maxX, window.frame.midX + 8, "panel \(panel.frame), window \(window.frame)"
+            panel.frame.maxX, contentMidX + 8, "panel \(panel.frame), content middle \(contentMidX)"
         )
         let clear = app.buttons["clearRouteButton"]
         XCTAssertTrue(clear.isHittable, "\(clear.frame)")
@@ -384,7 +388,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["historyOfferAccept"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["historyPicker"].isEnabled)
 
-        app.tabBars.buttons["Account"].tap()
+        tabButton("Account", in: app).tap()
         let toggle = app.switches["accountHistoryToggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         XCTAssertEqual(toggle.value as? String, "0")
@@ -392,7 +396,7 @@ final class HistoryUITests: XCTestCase {
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         let on = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
         XCTAssertEqual(XCTWaiter.wait(for: [on], timeout: 10), .completed)
-        app.tabBars.buttons["Main"].tap()
+        tabButton("Main", in: app).tap()
 
         XCTAssertTrue(waitUntilEnabled(app.buttons["historyPicker"]))
         XCTAssertFalse(app.buttons["historyOfferAccept"].exists)

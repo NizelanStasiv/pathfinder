@@ -10,11 +10,15 @@ import Foundation
 
 extension AppDependencies {
     /// A signed-in user with a filled history, for UI tests and visual checks.
-    /// Nothing reaches Firebase. `showsMap` draws the real map under the paths.
+    /// Nothing reaches Firebase. `showsMap` draws the real map under the paths,
+    /// with the token cached by an earlier live launch on this device.
     /// With `isUndecided` the history is empty and saving was never chosen.
     /// Location and routes are then faked, so that a live route can be built.
     static func sample(showsMap: Bool, isUndecided: Bool = false) -> AppDependencies {
-        AppDependencies(
+        let mapboxTokens: any MapboxTokenProviding = showsMap
+            ? CachingMapboxTokenProvider(fetcher: InertMapboxTokenFetcher(), defaults: .standard)
+            : InertMapboxTokenProvider()
+        return AppDependencies(
             authenticationService: SampleAuthenticationService(),
             routeProvider: isUndecided ? SampleRouteProvider() : InertRouteProvider(),
             offlineMapProvider: InertOfflineMapProvider(),
@@ -24,7 +28,8 @@ extension AppDependencies {
             routeHistoryStore: isUndecided
                 ? SampleRouteHistoryStore(count: 0, choice: nil)
                 : SampleRouteHistoryStore(),
-            premiumStatus: PremiumStatus(store: SamplePremiumStore())
+            premiumStatus: PremiumStatus(store: SamplePremiumStore()),
+            mapboxTokens: mapboxTokens
         )
     }
 }

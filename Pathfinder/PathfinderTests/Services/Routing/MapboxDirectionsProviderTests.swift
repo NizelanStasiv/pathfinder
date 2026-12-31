@@ -44,6 +44,21 @@ nonisolated final class FakeHTTPLoader: HTTPDataLoading, Sendable {
     }
 }
 
+final class FixedMapboxTokens: MapboxTokenProviding {
+    let currentToken: String?
+
+    init(_ token: String?) { currentToken = token }
+
+    func prefetch() {}
+
+    func token() async throws -> String {
+        guard let currentToken else { throw MapboxTokenError.notConfigured }
+        return currentToken
+    }
+
+    func token(replacing rejected: String) async throws -> String { try await token() }
+}
+
 @MainActor
 final class MapboxDirectionsProviderTests: XCTestCase {
 
@@ -53,7 +68,7 @@ final class MapboxDirectionsProviderTests: XCTestCase {
     """
 
     private func provider(_ loader: FakeHTTPLoader, token: String? = "test-token") -> MapboxDirectionsProvider {
-        MapboxDirectionsProvider(session: loader, accessToken: token)
+        MapboxDirectionsProvider(session: loader, tokens: FixedMapboxTokens(token))
     }
 
     private func assertFails(
@@ -84,16 +99,14 @@ final class MapboxDirectionsProviderTests: XCTestCase {
     }
 
     func testRoute_withUnusableToken_isNotConfiguredAndSendsNothing() async {
-        for bad in [nil, "", "   \n\t", "$(MBX_ACCESS_TOKEN)", " $(TOKEN) "] as [String?] {
-            let loader = FakeHTTPLoader(.http(status: 200, body: okBody))
-            do {
-                _ = try await provider(loader, token: bad).route(from: .home, to: .work, mode: .walking)
-                XCTFail("Expected an error for \(bad ?? "nil")")
-            } catch {
-                XCTAssertEqual(error as? RouteError, .notConfigured)
-            }
-            XCTAssertTrue(loader.requests.isEmpty)
+        let loader = FakeHTTPLoader(.http(status: 200, body: okBody))
+        do {
+            _ = try await provider(loader, token: nil).route(from: .home, to: .work, mode: .walking)
+            XCTFail("Expected an error")
+        } catch {
+            XCTAssertEqual(error as? RouteError, .notConfigured)
         }
+        XCTAssertTrue(loader.requests.isEmpty)
     }
 
     func testRoute_requestUsesProfileCoordinateOrderAndSixDecimals() async throws {
@@ -102,7 +115,7 @@ final class MapboxDirectionsProviderTests: XCTestCase {
         for (mode, profile) in [(TravelMode.walking, "walking"), (.driving, "driving-traffic")] {
             let loader = FakeHTTPLoader(.http(status: 200, body: okBody))
 
-            _ = try await provider(loader, token: "  test-token \n").route(from: origin, to: destination, mode: mode)
+            _ = try await provider(loader, token: "test-token").route(from: origin, to: destination, mode: mode)
 
             XCTAssertEqual(loader.requests.count, 1)
             let request = try XCTUnwrap(loader.requests.first)

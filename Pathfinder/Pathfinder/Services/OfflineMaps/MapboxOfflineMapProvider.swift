@@ -11,12 +11,18 @@ import os
 /// Offline regions on top of the Mapbox style pack and tile store.
 final class MapboxOfflineMapProvider: OfflineMapProviding {
     private let store: any OfflineMapStoring
+    /// `nil` for a store that needs no token.
+    private let tokens: (any MapboxTokenProviding)?
     private let logger = Logger(subsystem: "Pet.Pathfinder.Pathfinder", category: "OfflineMaps")
     /// One at a time: a second load of the shared style pack would cancel the first.
     private var current: OfflineDownload?
 
-    init(store: any OfflineMapStoring = MapboxOfflineStore()) {
+    init(
+        store: any OfflineMapStoring = MapboxOfflineStore(),
+        tokens: (any MapboxTokenProviding)? = nil
+    ) {
         self.store = store
+        self.tokens = tokens
     }
 
     private var activeDownload: OfflineDownload? {
@@ -54,18 +60,39 @@ final class MapboxOfflineMapProvider: OfflineMapProviding {
         }
         continuation.yield(0)
 
+        // The SDK needs the token before a load starts.
+        if let tokens, tokens.currentToken == nil {
+            Task {
+                do {
+                    _ = try await tokens.token()
+                } catch {
+                    download.fail(error as? MapboxTokenError == .network ? .network : .unknown)
+                    return
+                }
+                // It may have been cancelled or removed meanwhile.
+                guard !download.isFinished else { return }
+                startLoads(of: download, name: name, bounds: bounds)
+            }
+        } else {
+            // A cached token may be outdated: refresh it without delaying the load.
+            tokens?.prefetch()
+            startLoads(of: download, name: name, bounds: bounds)
+        }
+        return stream
+    }
+
+    private func startLoads(of download: OfflineDownload, name: String, bounds: OfflineMapBounds) {
         download.attach(store.loadStylePack(
             progress: { download.update(.stylePack, completed: $0, required: $1) },
             completion: { download.complete(.stylePack, error: $0) }
         ))
         download.attach(store.loadRegion(
-            id: regionID,
+            id: download.regionID,
             name: name,
             bounds: bounds,
             progress: { download.update(.region, completed: $0, required: $1) },
             completion: { download.complete(.region, error: $0) }
         ))
-        return stream
     }
 
     func remove(_ regionID: OfflineMapRegion.ID) async throws {

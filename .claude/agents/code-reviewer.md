@@ -53,7 +53,8 @@ You work the same way on a local Mac and in a cloud environment, because you onl
 **SOLID and maintainability**
 - Types with several unrelated responsibilities, and protocols that are too wide
 - Duplication, dead code, unclear names and deep nesting
-- Important logic without tests, or code that is hard to test
+- New or changed important logic without tests, or code that is hard to test. Do not ask for tests for unchanged behavior, styling or layout
+- Edits to existing tests that the task did not need
 
 ## Severity
 

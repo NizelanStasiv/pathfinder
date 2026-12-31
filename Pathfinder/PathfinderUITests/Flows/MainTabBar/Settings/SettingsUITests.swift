@@ -53,7 +53,7 @@ final class SettingsUITests: XCTestCase {
             app.scrollViews.firstMatch.swipeUp()
         }
         guest.tap()
-        let tab = app.tabBars.buttons["Settings"]
+        let tab = tabButton("Settings", in: app)
         XCTAssertTrue(tab.waitForExistence(timeout: 10))
         tab.tap()
         return app
